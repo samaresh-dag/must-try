@@ -14,6 +14,8 @@
 | S5 | ~~YouTube options~~ | Settled by D20/D36: paste-in only | — |
 | S6 | GitHub cron and Supabase keep-alive | GitHub docs: 60-day rule scope, warning email, public-repo minutes. Supabase docs: what counts as activity. Compare free dead-man-switch monitors. | D18, D30 decided |
 | S7 | Google Maps free cap for this billing account | GCP console | Quota value to set |
+| S9 | ✅ Automated sources (YouTube API, blog RSS) | Done: neither usable ([report](../spikes/00-report.md)) | D40, D42 |
+| S10 | ✅ Phone book: OSM vs Overture vs Foursquare | Done: Overture + OSM ([report](../spikes/00-report.md)) | D38, D41 |
 | S8 | Places `rating` SKU tier and free cap | Places data-fields page + console | Quota for the rating gate |
 
 **Not in scope:** production code. Spike scripts live in `spikes/` and are not reused as-is.

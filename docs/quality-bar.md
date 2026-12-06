@@ -55,6 +55,15 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] No column anywhere stores a Google rating or review count (schema catalog test)
 - [ ] A replay with a new `extractor_version` creates no duplicate mentions (tested with a fake extractor)
 
+## 10: Phone book (reference layer)
+- [ ] Loading the same Overture release (or OSM snapshot) twice changes nothing (row counts + business checksum)
+- [ ] History: a fixture of two releases produces the right new / changed (name, location >50 m, status) / dropped rows, with `valid_from/valid_to`
+- [ ] Overture read is bounded: peak RSS ≤ `ref.max_rss_mb` (default 512) for the configured regions (measured)
+- [ ] `anon` and logged-in non-admins can't read `ref_places` (RLS test); the public typeahead returns Overture places only
+- [ ] No public column holds an OSM ID or OSM tag (catalog test)
+- [ ] Map shows "© OpenStreetMap contributors" and Overture attribution
+- [ ] Match rate (candidates matched to a phone-book place) logged per run in `check_results`
+
 ## 02b: Friend form
 - [ ] Only path in is `submit_suggestion()`; the request is validated server-side (lengths, required fields, region)
 - [ ] The 6th submission within an hour from one IP is refused *(config)*. The trusted IP header is documented, and the limit is labelled best effort.; filled honeypot → stored as rejected with reason `spam`
@@ -68,6 +77,7 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] Fame counts distinct authors: 5 mentions from 1 author ≠ famous (test)
 - [ ] `spot_scores` is a view; reading it never changes `*_override` columns; `public_spots` prefers the override (test)
 - [ ] Friend and admin mentions (author_hash NULL) don't count toward fame (test)
+- [ ] `is_hype_derived` true only when famous and hype share ≥ threshold; no label text anywhere uses negative words (fixture: Rameshwaram-like spot → "Famous · Hype")
 - [ ] On the fixture, Asha Tiffins scores above Bob's Bar
 
 ## 05: Radar UI
@@ -89,6 +99,7 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] Outside watchdog alerts when no successful run arrives within N days *(config)*. Tested by skipping a ping.
 
 ## 08: Paste-in import / 09: Reddit API adapter (conditional)
+- [ ] 08: bookmarklet sends only the page URL + selected/visible text you chose; it never fetches anything by itself
 - [ ] 08: source URL required and normalised; pasting the same item twice creates nothing new; an optional author handle is stored only as a hash
 - [ ] 09: built only if Reddit approves access; deleted or removed items are redacted within 48 h *(config)* (tested with a fake API)
 - [ ] Reads page by page: peak RSS on a 100-thread backfill ≤ 1.2× peak on 10 threads

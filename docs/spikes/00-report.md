@@ -121,3 +121,21 @@ Script: [spikes/s10_compare.py](../../spikes/s10_compare.py). Overture release `
 **Foursquare OS Places:** moved from S3 to Hugging Face (`foursquare/fsq-os-places`, Apache-2.0, release 2026-11-17). It is **gated** (needs an HF account and token). 633 Foursquare-sourced places already arrive through Overture. Not compared directly.
 
 **Not yet checked:** whether Overture IDs stay stable across monthly releases (needed for change history between releases).
+
+## S10d: Overture ID stability and OSM licence (2026-12-07)
+
+**ID stability** (Bengaluru food places, release `2026-10-21.0` vs `2026-11-18.0`):
+
+| | Count |
+|---|---|
+| October places | 18,194 |
+| Same ID in November | 17,811 (**97.9%**) |
+| Only in October (dropped or closed) | 383 |
+| Only in November (new) | 770 |
+| Same ID, name changed | 138 |
+| Same ID, moved > ~50 m | 195 |
+| Re-ID suspects (dropped ID, same name within 50 m under a new ID) | **0** |
+
+IDs are stable enough to track history between releases (SCD2).
+
+**OSM licence:** see design §7 and D41. The [OSMF Geocoding Guideline](https://osmfoundation.org/wiki/Licence/Community_Guidelines/Geocoding_-_Guideline) (endorsed 2017-08-24) says individual geocoding results "may be stored and used together with other proprietary or third party data without having a share-alike impact", provided only names, addresses or lat/lon are kept and the collection is not a systematic aggregation of all features in a city-sized area. Storing OSM node IDs publicly is not settled by the guideline, so we keep them private. The [Collective Database Guideline](https://osmfoundation.org/wiki/Licence/Community_Guidelines/Collective_Database_Guideline_Guideline) is less clear for our merge pattern, so we rely on the geocoding route. Attribution to OpenStreetMap is required.

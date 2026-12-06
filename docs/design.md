@@ -1,6 +1,6 @@
 # MustTry: Design Doc (v1)
 
-> Status: **Draft for approval** (rev 2, after second-AI review) · Date: 2026-12-06 · Decisions: [decisions.md](decisions.md) · Done criteria: [quality-bar.md](quality-bar.md) · Plan: [milestones.md](milestones.md)
+> Status: **Draft for approval** (rev 3: phone book, hype label, source findings from spikes S4–S10) · Date: 2026-12-07 · Decisions: [decisions.md](decisions.md) · Done criteria: [quality-bar.md](quality-bar.md) · Plan: [milestones.md](milestones.md)
 >
 > Numbers in `code` with a config key (e.g. `dedupe.radius_m = 150`) are **defaults in `pipeline/config.yaml`**, not fixed values. Spike 00 measures the important ones.
 
@@ -38,14 +38,20 @@ flowchart LR
   subgraph Sources
     M[Admin CLI / form]
     F[Friend form<br/>via submit_suggestion RPC]
-    P[Paste-in import<br/>M3: threads, transcripts, blogs]
+    B[Bookmarklet + paste-in<br/>M3: Reddit, reels, videos, blogs]
     R[Reddit API<br/>M4, only if approved]
+  end
+
+  subgraph Ref["Phone book (reference layer, private)"]
+    OV[Overture monthly release<br/>DuckDB over S3]
+    OS[OSM weekly<br/>Overpass]
+    REF[(ref_places<br/>history per release)]
   end
 
   subgraph Pipeline["Pipeline (Python, GitHub Actions cron)"]
     RAW[(raw_documents<br/>append-only, PII hashed)]
     EX[(extractions<br/>cached per raw doc + version)]
-    GEO[Geocode<br/>Nominatim + precision]
+    GEO[Locate<br/>phone book → Nominatim → pin]
     CHK{Row checks<br/>+ batch gate}
     MT[Match to spot<br/>pg_trgm + PostGIS]
   end
@@ -64,7 +70,8 @@ flowchart LR
   WEB[Near-me map]
   WD[Outside watchdog<br/>dead-man switch]
 
-  M & F & P & R --> RAW --> EX --> GEO --> CHK --> MT --> CAND
+  M & F & B & R --> RAW --> EX --> GEO --> CHK --> MT --> CAND
+  OV & OS --> REF --> GEO
   CAND --> ADMIN --> SPOT
   ADMIN --> EVT
   ADMIN --> MEN --> SC --> PUB
@@ -83,6 +90,36 @@ flowchart LR
 | **Publish** | A transactional promote per candidate: `spots` + `spot_mentions` + `spot_events` in one transaction. `spot_scores` is a view, so it reflects the change immediately. | All-or-nothing per approval |
 
 **The public reads only the `public_spots` view** (through `get_nearby_spots`), never the tables.
+
+## 3b. What reaches the map, and what never does
+
+The phone book (~18.6k Overture + ~7k OSM food places in Bengaluru) is **never shown**. It helps us **locate, tell apart and watch** places. A place reaches the map only when **a person vouches for it** (you, a friend, or a pasted thread, reel or video) and you approve it.
+
+```
+ PHONE BOOK (private)                MUST-TRY SIGNAL (people)                  MAP
+ Asha Tiffins            ◄─ match ── "pudi dosa, worth the walk"   ── approve ──► Famous · Best value
+ Babai Tiffins (HSR)     ◄─ match ── friend: "best tiffin on HSR"  ── approve ──► Hidden gem · Best value
+ The Rameshwaram Cafe    ◄─ match ── reel: "go once for the buzz"  ── approve ──► Famous · Hype
+ Srinidhi Sagar (×10)        nobody vouches ────────────────────────────────────► never shown
+ 112 × "…Udupi…"             nobody vouches ────────────────────────────────────► never shown
+```
+
+The phone book's three jobs:
+1. **Locate:** exact coordinates for a vouched place (fixes Nominatim's locality-only results).
+2. **Tell apart:** 10 "Srinidhi Sagar"s, 4 Babai places. Matching uses name **and** distance.
+3. **Watch:** a later release marking a place closed flags the spot for you to re-check.
+
+It also powers the place picker in `/admin` and the friend form.
+
+**Labels** are worked out from derived and override values (§5), never stored:
+
+| Label | Rule (thresholds in config) |
+|---|---|
+| **Famous** | `is_famous` |
+| **Hidden gem** | not famous, but has approved mentions |
+| **Best value** | `value_score ≥ value.best_min` |
+| **Pricey** | `value_score ≤ value.pricey_max` (factual price signal, e.g. Bob's Bar) |
+| **Hype** | famous **and** share of `hype` mentions ≥ `hype.min_share`. Means "worth trying for the experience". It is never a negative word (D39) |
 
 ## 4. Follow one example through the flow
 
@@ -103,9 +140,9 @@ You paste a Reddit comment (published 2026-11-20) into the `/admin` import form:
       evidence:'Asha Tiffins 300m away, pudi masala dosa ₹60, totally worth it'}])
    ```
 
-3. **Geocode and row checks.** Nominatim returns only the locality, so the candidate gets `geocode_precision='locality'`. The row checks pass: the evidence appears word for word in the raw text, the area name matches a configured region (`checks.regions`; no point yet), and the price is within `checks.price_inr = [10, 5000]`.
+3. **Locate and row checks.** The phone book has exactly one "Asha Tiffins" in Brookefield (Overture), so the candidate gets its coordinates: `geocode_precision='poi'`, `location_method='ref_overture'`. If the phone book had no match, Nominatim is tried next; if that only finds the locality, you drop a GPS pin. The row checks pass: the evidence appears word for word in the raw text, the point is inside a configured region (`checks.regions`), and the price is within `checks.price_inr = [10, 5000]`.
 
-4. **Match.** The location isn't precise enough for a spatial match, so the candidate is matched by **name and area** to `spot_id=42`. That makes it a *suggested* match only; you confirm it in `/admin`. Candidate key: `(extraction_id, item_index)`. A re-run updates this row and never creates another.
+4. **Match.** Within `dedupe.radius_m` of the point there is a live spot with a similar name (`pg_trgm`), `spot_id=42`, so this is a **spatial match**. (Without a precise point it would be a name+area *suggestion* only.) You confirm it in `/admin`. Candidate key: `(extraction_id, item_index)`. A re-run updates this row and never creates another.
 
 5. **Approve and score.** You confirm the match.
    - The mention is upserted on the source item: `spot_mentions(spot 42, paste, <permalink>)`. An edited comment updates this row; it doesn't add a second one.
@@ -137,6 +174,7 @@ erDiagram
 | Extraction | unique `(raw_document_id, extractor_version)` | The LLM runs once per version, so replays are deterministic |
 | Candidate | unique `(extraction_id, item_index)` | Stable because extractions are stored |
 | Mention | PK `(spot_id, source_type, external_id)` | Editing a comment or changing the prompt version can't double-count |
+| Reference place | `(source, source_id)`; history rows keyed `(source, source_id, valid_from)` | Overture IDs are stable across releases: 97.9% of Oct 2026 Bengaluru food IDs persist in Nov, with 0 re-IDs (S10c). Loading the same release twice changes nothing. |
 
 **Superseding:** when a newer snapshot or a newer `extractor_version` produces candidates for the same source item, the older undecided candidates go to `status='superseded'`.
 
@@ -156,11 +194,12 @@ Either way, the batch gate runs again before anything leaves quarantine.
 | `extractions` | Raw/derived | `raw_document_id, extractor_version, output jsonb, status (ok/error), error, attempts` | Cache of LLM output, one row per version. Only `ok` rows are cached; `error` rows are retried up to `extract.max_attempts` (config). |
 | `pipeline_runs` | Ops | `run_id, job, git_sha, config jsonb, started_at, finished_at, status, counts jsonb` | One row per run, failed runs included |
 | `check_results` | Ops | `run_id, check_name, level (row/batch), status, observed, threshold` | Every check logged, pass or fail |
-| `candidates` | Staging | spot fields + `run_id, geocode_precision, location_method, status, reject_reason → reject_reasons, matched_spot_id, match_method (spatial/name_area)` | `reject_reason` NOT NULL when `status='rejected'` |
+| `ref_places` | Reference (**private**) | `source (overture/osm), source_id, name, lat, lon, category, operating_status, release, valid_from, valid_to, is_current` | Type-2 history (SCD2): a new row when name, location or status changes between releases. Never exposed through RLS or the API. OSM IDs and tags stay only here (D41). |
+| `candidates` | Staging | spot fields + `ref_place_id, run_id, geocode_precision, location_method (ref_overture/ref_osm/nominatim/gps_device/osm_manual), status, reject_reason → reject_reasons, matched_spot_id, match_method (spatial/name_area)` | `reject_reason` NOT NULL when `status='rejected'` |
 | `spots` | Live | `name, area_name, landmark_hint, location NOT NULL, location_method, format → formats, status (active/closed/moved), closed_at, merged_into_spot_id, last_reconfirmed_at, google_place_id, rating_gate (passed/overridden/exempt), rating_gate_reason, *_override columns`. **No Google rating column, by design** (D37). | Written **only** by admin RPCs (§6) |
-| `spot_mentions` | Live | PK above, plus `raw_document_id` (latest snapshot), `author_hash, dishes[], price_inr, price_kind (dish/per_person), value_signal, evidence_snippet, source_published_at` | Lineage for every claim |
+| `spot_mentions` | Live | PK above, plus `raw_document_id` (latest snapshot), `author_hash, dishes[], price_inr, price_kind (dish/per_person), value_signal (worth_it/hype/neutral), evidence_snippet, source_published_at` | Lineage for every claim |
 | `spot_events` | Audit | `event_id, spot_id, action, actor, before jsonb, after jsonb, reason, at` | Append-only; one row per write to `spots` |
-| `spot_scores` | Derived (**view** in v1) | `spot_id, value_score_derived, is_famous_derived, dishes_derived[], avg_spend_inr_derived, n_mentions, n_distinct_authors, last_evidence_at, score_version` | Plain SQL view: always current, nothing to rebuild. **Never** holds overrides (D35). |
+| `spot_scores` | Derived (**view** in v1) | `spot_id, value_score_derived, is_famous_derived, is_hype_derived, dishes_derived[], avg_spend_inr_derived, n_mentions, n_distinct_authors, last_evidence_at, score_version` | Plain SQL view: always current, nothing to rebuild. **Never** holds overrides (D35). |
 | `formats`, `reject_reasons` | Lookup | `code, label, active` | Lookup tables, not Postgres ENUMs, so new values need no migration (D29) |
 | `submission_limits` | Ops | `ip_hash, window_start, count` | Rate limiting for the friend form; rows expire |
 | `admin_users` | Auth | `email` | Allowlist |
@@ -181,6 +220,7 @@ public value shown = COALESCE(spots.<field>_override, spot_scores.<field>_derive
 | Field | Rule | Unknown means |
 |---|---|---|
 | `is_famous_derived` | `n_distinct_authors ≥ fame.min_distinct_authors` (default 3), counted across distinct threads. Friend and admin mentions have `author_hash = NULL` and **don't count toward fame**. Fame comes from independent public sources or an admin override. | NULL if no public mentions |
+| `is_hype_derived` | Famous, **and** `hype` mentions ÷ all mentions ≥ `hype.min_share` (default 0.4) | NULL if not famous or no mentions |
 | `avg_spend_inr_derived` | Median of `per_person` prices only; dish prices are never used here | NULL, shown as "price unknown" |
 | `dishes_derived` | Top `dishes.max = 3` dishes by number of distinct authors mentioning them | Empty list |
 | `value_score_derived` | Defined in spec 04 (price vs regional median for the same format, plus the share of `worth_it` signals) | NULL below `value.min_evidence`, shown as "value unknown" |
@@ -212,6 +252,8 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 | **Freshness** | Hidden from the map when `now() − last_evidence_at > freshness.hide_after_days[format]` (defaults: trucks and street carts 60, others 365). Closed spots are hidden right away. Never deleted. |
 | **Time** | All timestamps are `timestamptz`, stored in UTC and shown in Asia/Kolkata. Meal slots: `breakfast, lunch, snacks, dinner, late_night`. Used as a filter only; v1 doesn't promise "open now". |
 | **Regions** | `checks.regions`: a list of polygons (Karnataka, plus Tamil Nadu and Kerala ride areas such as Ooty and Wayanad), each with a list of known area names. **With a point:** test the point against the polygons. **Without a point, or at locality precision:** the area text must match a known area name. **No match:** the candidate goes to the queue flagged `region_unverified`; it is not auto-rejected. |
+| **Licence and attribution** | Overture data: CDLA-Permissive-2.0 / Apache-2.0 / CC0 per source. OSM data: ODbL. We rely on the [OSMF Geocoding Guideline](https://osmfoundation.org/wiki/Licence/Community_Guidelines/Geocoding_-_Guideline): public spots keep only name and lat/lon from OSM ("insubstantial extracts"); OSM IDs and tags are never public; no OSM tags (cuisine, hours) are copied into public fields. The map credits "© OpenStreetMap contributors" and Overture Maps. (D41) |
+| **Public place picker** | The friend-form typeahead searches **Overture only**, so nothing OSM-derived is publicly queryable. `/admin` (private) searches both. |
 | **Re-running** | Every job is safe to re-run (§5 keys). Tests run each job twice. |
 | **Memory** | Sources are read page by page; no full dump is held in memory. |
 | **Browser code** | All DB queries live in `web/src/data/`, so a future native app can reuse them. |
@@ -234,7 +276,8 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 | DB | Supabase (Postgres + PostGIS + pg_trgm + Auth) | Free plan |
 | Pipeline | Python 3.12, uv, pytest, ruff, psycopg | Runs as a GitHub Actions scheduled job |
 | LLM extraction | Gemini API, structured JSON output | Separate GCP project with no billing; model set in config (spike S1) |
-| Geocoding | Nominatim (≤ 1 req/s, cached) + GPS or OSM pins | No Google geocoding (D7) |
+| Locating | Phone book first, then Nominatim (≤ 1 req/s, cached), then GPS or OSM pin | No Google geocoding (D7) |
+| Reference ingest | DuckDB reading Overture GeoParquet straight from S3 (only the region's rows); Overpass for OSM | Monthly (Overture) and weekly (OSM) GitHub Actions jobs; 37 s and 227 MB peak for Bengaluru (S10c) |
 | Map display | Google Maps JS (`@vis.gl/react-google-maps`) | Key locked to the site; hard daily quota |
 | Rating soft gate | Maps JS Places library, fetching the rating by `place_id` in `/admin` only | Only `place_id` is stored (cacheable under Google policy); live call per approval |
 | Web | React + TypeScript + Vite + Tailwind | One app (D15) |
@@ -253,9 +296,12 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 | Google Maps | Dynamic Maps is an Essentials SKU: 10k free/month (70k for India-billed accounts) | ⚠️ [pricing (localized)](https://developers.google.com/maps/billing-and-pricing/pricing?hl=hi) | S7: check in the console, then set the quota |
 | Google Geocoding | Only `place_id` is clearly cacheable; lat/lng caching is limited to 30 days for several Google APIs | ✅ [service terms](https://cloud.google.com/maps-platform/terms/maps-service-terms?authuser=4), [archived 2025](https://cloud.google.com/archive/maps-platform/terms/maps-service-terms-20250501) | Supports D7 |
 | Nominatim | ≤ 1 req/s, custom User-Agent; periodic bulk use discouraged | ✅ [policy](https://operations.osmfoundation.org/policies/nominatim/) | Geocode new candidates only (tens per week); cache every result |
-| Nominatim precision | Small Indian eateries often resolve only to the locality | ⚠️ Expected, not measured | S3 measures how often we get POI-level hits |
+| Nominatim precision | Small Indian eateries often resolve only to the locality | ⚠️ Expected, not measured | Now a fallback after the phone book; S3 still measures it |
+| Overture Maps Places | Monthly releases on public S3; CDLA-Permissive-2.0 (+ Apache-2.0, CC0); stable IDs across releases | ✅ Measured in S10/S10c ([report](spikes/00-report.md), [places guide](https://docs.overturemaps.org/guides/places/)) | Primary phone book |
+| OSM licence | Geocoding results are insubstantial extracts with no share-alike, if only names and lat/lon are kept and the collection isn't systematic; attribution required | ✅ [OSMF Geocoding Guideline](https://osmfoundation.org/wiki/Licence/Community_Guidelines/Geocoding_-_Guideline) (endorsed 2017); OSM ID storage unclear | D41 rules |
+| Instagram, Zomato, Swiggy, Ownly | No usable automated access (Swiggy: application-only programme) | ✅ S10b | Manual capture only (bookmarklet / paste) |
 | Reddit Data API | Self-service closed; new apps need pre-approval; new requests reportedly stopped 2026-10-31; 48 h deletion sync | ❌ S4: [report](spikes/00-report.md) (secondary sources; official pages block fetching) | Automated Reddit ingestion not viable; see D36 |
-| YouTube | Developer policies restrict downloads and third-party access; nothing explicit on transcripts | ⚠️ [policies](https://developers.google.com/youtube/terms/developer-policies) | Avoided: transcripts arrive only through paste-in import (D20) |
+| YouTube | Data API forbids "new or derived data" (III.E.4.h) and combining different content owners (III.E.2.a); 30-day storage limit | ❌ for automation: [policies](https://developers.google.com/youtube/terms/developer-policies) (S9) | Manual capture only (D20, D42) |
 | Google Places rating | Only `place_id` may be cached; other content can't be stored; ratings shown with Google attribution, separate from our data. `rating` is billed at Enterprise tier: 1,000 free/month (7,000 India) | ✅ caching ([policies](https://developers.google.com/maps/documentation/places/web-service/policies?authuser=6)); ⚠️ tier, since Google pages disagree ([data fields](https://developers.google.com/maps/documentation/places/web-service/data-fields?authuser=1)) | Check live at approval only (tens/month); S8 confirms the SKU; per-API quota |
 
 ## 11. Scale path (what breaks first)
@@ -269,6 +315,8 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 | Supabase 500 MB | Raw payloads past ~5k threads *(estimate ~50 KB/thread, not measured)* | Raw data to GCS (Parquet); BigQuery for analytics; Postgres only for serving |
 | Map loads above the free cap | Public launch | MapLibre + hosted OSM tiles |
 | `spot_scores` view too slow | ~10k spots or more *(estimate)* | Materialized view with `REFRESH MATERIALIZED VIEW CONCURRENTLY` after each run |
+| Overpass for OSM | More ride regions, or Overpass rate limits | Geofabrik regional extracts processed as a stream with osmium |
+| Overture bbox read from S3 | Many regions | One partitioned local Parquet per release; DuckDB filters it locally |
 | Near-me query | Millions of spots | GiST index is still fine; partition by region if needed |
 
 ## 12. Risks
@@ -282,3 +330,6 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 | Fame inflated by one chatty author, or by spam | Fame counts distinct authors; friend-form rate limits; human queue |
 | Scheduler silently disabled → stale data and paused DB | Outside watchdog (D30) + "data refreshed N days ago" in the UI |
 | Too little data for a value score | NULL, shown as "value unknown" |
+| Phone book noise (fake or stale places) | Never shown by itself; a person must vouch. The match-rate metric (share of candidates matched to a phone-book place) is logged per run (D43). |
+| Phone book gaps (e.g. Smash Guys is in OSM, not Overture) | Two sources (D38), then Nominatim, then GPS pin |
+| Loyal customers offended by labels | No negative labels; "Hype" means worth trying for the experience (D39) |

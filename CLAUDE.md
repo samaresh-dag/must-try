@@ -18,7 +18,10 @@ How we work comes from the global `~/.claude/CLAUDE.md`. This file only holds pr
 - Anonymous users read only `public_spots` (via `get_nearby_spots`) and write only through `submit_suggestion()`.
 - Coordinates come from Nominatim (POI precision) or GPS/OSM pins; never from Google geocoding or Google tiles (D7).
 - From Google we store only `place_id`. The Google rating is checked live at approval (soft gate, D37) and never stored.
-- No automated Reddit or YouTube fetching. Those come in through paste-in import (D36) unless Reddit approves API access.
+- No automated Reddit, YouTube, Instagram, Zomato or Swiggy fetching. Those come in through the bookmarklet or paste-in (D36, D40).
+- The phone book (`ref_places`, Overture + OSM) is private and **never shown by itself**. A place reaches the map only when a person vouches for it and an admin approves it.
+- OSM IDs and tags never appear in public data; the public typeahead uses Overture only; the map credits OSM and Overture (D41).
+- Labels never use negative words: use "Hype", never "overrated" (D39).
 - Unknown is NULL (price, value score, fame), never 0 or a default label.
 - Authors and IPs are stored only as salted hashes.
 - Thresholds and limits go in `pipeline/config.yaml`.
