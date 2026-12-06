@@ -94,3 +94,30 @@ OSM can't say what's *must-try*, but it can say **what exists, where, and whethe
 | Zomato | ❌ | Public API discontinued; official MCP server is for ordering by the logged-in user, and third-party apps reportedly need discussion with Zomato ([registry PR](https://github.com/tinyhumansai/tinymcp/pull/81), [AIM](https://analyticsindiamag.com/ai-features/how-zomato-lets-you-order-food-using-chatgpt-claude)) | ✅ Your own notes |
 | Swiggy | ⚠️ Application-only | "Swiggy Builders Club": application-based MCP/API access since Jun 2026 ([ChatForest](https://chatforest.com/reviews/food-restaurant-mcp-servers/)); terms not read | ✅ Your own notes |
 | Ownly (Rapido) | ❌ No API found | Zero-commission delivery app, ~20k Bengaluru restaurants; no developer programme found ([Business Today](https://www.businesstoday.in/latest/trends/story/no-platform-fees-20000-restaurants-rapidos-ownly-food-delivery-goes-live-within-the-main-app-545689-2026-07-28)) | — |
+
+## S10c: OSM vs Overture vs Foursquare (2026-12-07)
+
+**Verdict: Overture Maps Places is the better reference layer for v1.** It has 2.6× the coverage and a permissive licence (no share-alike). OSM adds a different ~68% of its places that Overture lacks, but it brings the ODbL question.
+
+Script: [spikes/s10_compare.py](../../spikes/s10_compare.py). Overture release `2026-11-18.0`, read from S3 with DuckDB. Same Bengaluru bbox as S10.
+
+| Metric | OSM (Overpass) | Overture (2026-11-18.0) |
+|---|---|---|
+| Food & drink places | 7,052 (6,915 named) | **18,581** |
+| Known spots found (same 20) | 18/20 | **19/20** |
+| Missing | Halli Mane, Shivaji Military Hotel | Veena Stores |
+| Fetch | 33 s, 2.1 MB, 1 request | 37 s, peak RSS **227 MB**, 14.7 MB Parquet (all 209k places in bbox) |
+| Licence | ODbL (share-alike question open) | CDLA-Permissive-2.0 (17,784); + Apache-2.0 (633 Foursquare-sourced); + CC0 (164) |
+| Main upstream | Volunteer mappers | Meta (16,480), Microsoft (1,083), Foursquare (633) |
+| Closure signal | `disused:*` tags (109), `check_date` on 25% | `operating_status`: 193 open, 4 closed, rest NULL |
+| Confidence | — | median 0.57 for places only Overture has |
+| Same-name duplicates within ~50 m | 54 | 19 |
+| Update cadence | Continuous | Monthly releases (2026-10-21, 2026-11-18) |
+
+**Overlap** (same place = ≤ 75 m and Jaro-Winkler name similarity ≥ 0.85): only **32% of OSM's named eateries** appear in Overture (37% at similarity ≥ 0.75), and 12% of Overture's appear in OSM. The two are largely **complementary**: union ≈ 23k places, combined known-spot coverage 20/20.
+
+**Unknown, needs measuring:** precision of Overture-only places. The sample includes real-looking small eateries ("Sai Brundavan Fast Food", "Al-Ameen Rolls Corner") but also likely noise ("Vijayalakshmi Store", "Satellite Club"). A ground-truth check of ~30 random Overture-only places (by hand, on Google Maps) would settle it.
+
+**Foursquare OS Places:** moved from S3 to Hugging Face (`foursquare/fsq-os-places`, Apache-2.0, release 2026-11-17). It is **gated** (needs an HF account and token). 633 Foursquare-sourced places already arrive through Overture. Not compared directly.
+
+**Not yet checked:** whether Overture IDs stay stable across monthly releases (needed for change history between releases).
