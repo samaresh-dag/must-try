@@ -1,0 +1,94 @@
+# Quality Bar
+
+A spec is **done** only when every box in its section *and* the global section is ticked. Values marked *(config)* live in `pipeline/config.yaml`. Values marked *(set in 00)* come from spike measurements and are **provisional**: they are re-measured in spec 08 when more data exists.
+
+## Global (every spec)
+
+- [ ] Unit tests pass; data tests run against a `postgis/postgis` container in CI
+- [ ] CI green on the pushed commit; any failed check exits non-zero
+- [ ] **Idempotency test:** running each job twice leaves the same row counts and the same checksum over **business columns** (columns listed in `tests.checksum_exclude`, e.g. `run_id`, `computed_at`, `fetched_at`, are excluded). `pipeline_runs` and `check_results` are append-only and excluded by design.
+- [ ] No secret, `.env` file or data dump committed (CI secret scan)
+- [ ] No threshold or limit hard-coded: ruff `PLR2004` (magic-value comparison) is enabled in CI, and a test checks that every config key the code reads exists in `config.yaml`
+- [ ] Decision log updated for every non-obvious choice
+- [ ] Second-AI review against this bar; findings fixed or explained
+- [ ] Walkthrough written (picture → one example → proof → soundbite)
+
+## 00: Spikes
+- [ ] S4 (Reddit terms) finished **before** S2 fetches any Reddit data
+- [ ] Every ⚠️ row in design §10 is either ✅ with a source link, or turned into a stated risk
+- [ ] Gemini: model chosen; real free-tier RPM/RPD recorded; confirmed that the key's project has **no billing** and runs on the free tier
+- [ ] Extraction measured on 5 threads (hand-labelled). Report counts (TP/FP/FN) per field plus a 95% Wilson interval. Targets labelled provisional.
+- [ ] Nominatim POI hit rate measured on ≥ 30 known Bengaluru spots
+- [ ] Dedupe: ≥ 50 labelled pairs (from OSM eateries + S2 output), scored with **`pg_trgm similarity()`** in local PostGIS. Thresholds chosen with counts + interval reported.
+- [ ] D13, D18, D20, D30 moved to Agreed or changed
+
+## 01: Schema
+- [ ] Migrations apply from scratch in CI; re-applying them is harmless
+- [ ] Constraints tested: `reject_reason` NOT NULL when rejected; `spots.location` NOT NULL; format and reason foreign keys to lookup tables
+- [ ] **Raw append-only enforced:** UPDATE and DELETE on `raw_documents` fail for every role except through `redact_raw()`, which writes a log row (tested)
+- [ ] RLS tested as `anon`: SELECT on any table except `public_spots` is denied; INSERT is denied everywhere; only `get_nearby_spots` and `submit_suggestion` can be executed
+- [ ] **Redaction reaches every copy:** after `redact_raw()`, the original text appears in no table (search test across raw, extractions, candidates and mentions)
+- [ ] Every `*_override` column has a derived partner with the same name stem and type (catalog test)
+- [ ] `public_spots` excludes closed, merged and stale spots (fixture with one of each)
+- [ ] `get_nearby_spots` returns correct order and distances on a 10-row fixture (Asha Tiffins and Bob's Bar included)
+- [ ] `EXPLAIN` shows the GiST index used
+
+## 02a: CLI ingest (M1)
+- [ ] `ingest manual` writes raw → candidates only; never `spots`
+- [ ] Geocoder: ≤ 1 req/s (tested with a fake clock), custom User-Agent, every result cached; records `geocode_precision`; a miss gives `location = NULL`, not an error
+- [ ] Ingesting the same file twice creates no new raw docs or candidates
+- [ ] Ingesting an edited entry creates a new snapshot and supersedes the old undecided candidate
+
+## 03: Quality gate
+- [ ] Each row check has a pass and a fail unit test
+- [ ] Batch gate: a fixture above the failure threshold *(config)* marks the run `failed` and its candidates `quarantined`; they never show in the queue
+- [ ] **Replay after failure (retry):** a fake extractor fails, then succeeds. The `error` extractions are retried and the candidates leave quarantine, with no duplicates.
+- [ ] **Replay after failure (new version):** bumping `extractor_version` moves old candidates to `superseded` and creates new ones; mentions are not duplicated
+- [ ] Only `status='ok'` extractions are reused; `error` rows stop retrying after `extract.max_attempts`
+- [ ] RLS tested as a logged-in non-admin: admin RPCs are refused
+- [ ] The pipeline never changes a human-decided candidate (`approved`, `merged`, admin-`rejected`) (tested)
+- [ ] Every run writes `pipeline_runs` plus one `check_results` row per check, failed runs included
+- [ ] Approve is atomic (`spots` + `spot_mentions` + `spot_events`, or nothing); approving twice changes nothing (tested)
+- [ ] `approve_new` refused without POI precision or a manual pin (tested)
+- [ ] A replay with a new `extractor_version` creates no duplicate mentions (tested with a fake extractor)
+
+## 02b: Friend form
+- [ ] Only path in is `submit_suggestion()`; the request is validated server-side (lengths, required fields, region)
+- [ ] The 6th submission within an hour from one IP is refused *(config)*. The trusted IP header is documented, and the limit is labelled best effort.; filled honeypot → stored as rejected with reason `spam`
+- [ ] No plain IPs or emails stored anywhere (schema check + test)
+- [ ] Text with `<script>` is shown escaped in the admin UI (test)
+
+## 04: Value score
+- [ ] Formula and fame rule written in the spec with `score_version`
+- [ ] NULL below `value.min_evidence` *(config)*; tested to never default to 0 or "good"
+- [ ] `avg_spend_inr_derived` uses `per_person` prices only (test with a dish-price-only spot → NULL)
+- [ ] Fame counts distinct authors: 5 mentions from 1 author ≠ famous (test)
+- [ ] `spot_scores` is a view; reading it never changes `*_override` columns; `public_spots` prefers the override (test)
+- [ ] Friend and admin mentions (author_hash NULL) don't count toward fame (test)
+- [ ] On the fixture, Asha Tiffins scores above Bob's Bar
+
+## 05: Radar UI
+- [ ] LCP ≤ 2.5 s on the Lighthouse **mobile** preset, median of 3 runs (report attached)
+- [ ] Card shows the label, dishes, price (or "price unknown"), last evidence date, and an "Open in Google Maps" link
+- [ ] Header shows "data refreshed N days ago"
+- [ ] Maps key locked to the site; per-API daily quota set (console screenshot)
+- [ ] Location permission denied → area search still works
+
+## 06: Admin UI
+- [ ] Only allowlisted emails can open `/admin` (tested with a non-admin account)
+- [ ] Every action goes through the spec 01 RPCs; each writes `spot_events` (test)
+- [ ] Merge view shows both records side by side; after a merge, mention count = distinct source items (test)
+- [ ] Pin accepts phone GPS or pasted OSM coordinates only
+
+## 07: Freshness and watchdog
+- [ ] Spots past `freshness.hide_after_days[format]` are hidden, still in the DB, and come back after `reconfirm`
+- [ ] Keep-alive runs on schedule (D18)
+- [ ] Outside watchdog alerts when no successful run arrives within N days *(config)*. Tested by skipping a ping.
+
+## 08: Reddit source / 09: YouTube source
+- [ ] Uses only access confirmed as allowed in S4/S5
+- [ ] Reads page by page: peak RSS on a 100-thread backfill ≤ 1.2× peak on 10 threads
+- [ ] Every candidate's evidence appears word for word in its raw text (automatic check)
+- [ ] Precision ≥ provisional target on a held-out labelled set; target re-measured and logged
+- [ ] Backfill of a date range is safe to re-run; the extraction cache prevents repeat LLM calls (call count asserted)
+- [ ] Authors stored only as `author_hash`
