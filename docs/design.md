@@ -38,8 +38,8 @@ flowchart LR
   subgraph Sources
     M[Admin CLI / form]
     F[Friend form<br/>via submit_suggestion RPC]
-    R[Reddit<br/>M3]
-    Y[YouTube<br/>M4, per D20]
+    P[Paste-in import<br/>M3: threads, transcripts, blogs]
+    R[Reddit API<br/>M4, only if approved]
   end
 
   subgraph Pipeline["Pipeline (Python, GitHub Actions cron)"]
@@ -64,7 +64,7 @@ flowchart LR
   WEB[Near-me map]
   WD[Outside watchdog<br/>dead-man switch]
 
-  M & F & R & Y --> RAW --> EX --> GEO --> CHK --> MT --> CAND
+  M & F & P & R --> RAW --> EX --> GEO --> CHK --> MT --> CAND
   CAND --> ADMIN --> SPOT
   ADMIN --> EVT
   ADMIN --> MEN --> SC --> PUB
@@ -86,11 +86,11 @@ flowchart LR
 
 ## 4. Follow one example through the flow
 
-A Reddit comment (published 2026-11-20) says: *"Skip the Udupi place, Asha Tiffins 300m away, pudi masala dosa ₹60, totally worth it."*
+You paste a Reddit comment (published 2026-11-20) into the `/admin` import form: *"Skip the Udupi place, Asha Tiffins 300m away, pudi masala dosa ₹60, totally worth it."*
 
-1. **Raw.** One raw doc is one **source item**, here a Reddit comment. The username is replaced by a salted hash.
+1. **Raw.** One raw doc is one **source item**, here one pasted comment, identified by its permalink. The username you type in is replaced by a salted hash.
    ```
-   raw_documents(source_type='reddit', external_id='t1_abc', content_hash='9f2…',
+   raw_documents(source_type='paste', external_id='reddit.com/r/bangalore/comments/x/_/abc', content_hash='9f2…',
                  author_hash='a7c…', source_published_at='2026-11-20T…+05:30')
    ```
    Same content again: no new row. The comment is later edited: a new row with a new `content_hash` (a new snapshot), and the old row is kept.
@@ -108,7 +108,7 @@ A Reddit comment (published 2026-11-20) says: *"Skip the Udupi place, Asha Tiffi
 4. **Match.** The location isn't precise enough for a spatial match, so the candidate is matched by **name and area** to `spot_id=42`. That makes it a *suggested* match only; you confirm it in `/admin`. Candidate key: `(extraction_id, item_index)`. A re-run updates this row and never creates another.
 
 5. **Approve and score.** You confirm the match.
-   - The mention is upserted on the source item: `spot_mentions(spot 42, reddit, t1_abc)`. An edited comment updates this row; it doesn't add a second one.
+   - The mention is upserted on the source item: `spot_mentions(spot 42, paste, <permalink>)`. An edited comment updates this row; it doesn't add a second one.
    - `spot_events` logs `approve_match`.
    - The `spot_scores` view now sees 4 distinct authors ≥ `fame.min_distinct_authors = 3`, so the spot counts as famous. The value score is high.
    - The map shows **"Famous · Best value · Pudi masala dosa · last evidence 16 days ago"**.
@@ -132,7 +132,7 @@ erDiagram
 
 | Concept | Key | Why |
 |---|---|---|
-| **Source item** (the smallest addressable piece) | `(source_type, external_id)`. Reddit comment/post id; YouTube video id; form submission UUID created by the server | Stable across edits and re-fetches |
+| **Source item** (the smallest addressable piece) | `(source_type, external_id)`. Paste import: the normalised source URL (permalink, video URL), which is required; Reddit API (if approved): comment/post id; friend form: UUID created by the server | Stable across edits and re-pastes |
 | Raw snapshot | unique `(source_type, external_id, content_hash)` | An edit is a new snapshot; identical content never creates a second row |
 | Extraction | unique `(raw_document_id, extractor_version)` | The LLM runs once per version, so replays are deterministic |
 | Candidate | unique `(extraction_id, item_index)` | Stable because extractions are stored |
@@ -157,7 +157,7 @@ Either way, the batch gate runs again before anything leaves quarantine.
 | `pipeline_runs` | Ops | `run_id, job, git_sha, config jsonb, started_at, finished_at, status, counts jsonb` | One row per run, failed runs included |
 | `check_results` | Ops | `run_id, check_name, level (row/batch), status, observed, threshold` | Every check logged, pass or fail |
 | `candidates` | Staging | spot fields + `run_id, geocode_precision, location_method, status, reject_reason → reject_reasons, matched_spot_id, match_method (spatial/name_area)` | `reject_reason` NOT NULL when `status='rejected'` |
-| `spots` | Live | `name, area_name, landmark_hint, location NOT NULL, location_method, format → formats, status (active/closed/moved), closed_at, merged_into_spot_id, last_reconfirmed_at, *_override columns` | Written **only** by admin RPCs (§6) |
+| `spots` | Live | `name, area_name, landmark_hint, location NOT NULL, location_method, format → formats, status (active/closed/moved), closed_at, merged_into_spot_id, last_reconfirmed_at, google_place_id, rating_gate (passed/overridden/exempt), rating_gate_reason, *_override columns`. **No Google rating column, by design** (D37). | Written **only** by admin RPCs (§6) |
 | `spot_mentions` | Live | PK above, plus `raw_document_id` (latest snapshot), `author_hash, dishes[], price_inr, price_kind (dish/per_person), value_signal, evidence_snippet, source_published_at` | Lineage for every claim |
 | `spot_events` | Audit | `event_id, spot_id, action, actor, before jsonb, after jsonb, reason, at` | Append-only; one row per write to `spots` |
 | `spot_scores` | Derived (**view** in v1) | `spot_id, value_score_derived, is_famous_derived, dishes_derived[], avg_spend_inr_derived, n_mentions, n_distinct_authors, last_evidence_at, score_version` | Plain SQL view: always current, nothing to rebuild. **Never** holds overrides (D35). |
@@ -194,7 +194,7 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 
 | Action | Effect | Guard |
 |---|---|---|
-| `approve_new(candidate)` | Insert spot + mention | Refused unless `geocode_precision='poi'` or `location_method IN ('gps_device','osm_manual')` |
+| `approve_new(candidate)` | Insert spot + mention | Refused unless `geocode_precision='poi'` or `location_method IN ('gps_device','osm_manual')`. **Rating soft gate (D37):** formats in `rating_gate.exempt_formats` (food_truck, street_cart) → `exempt`. Otherwise the admin UI fetches the Google rating live by `place_id`. If `rating ≥ rating_gate.min_rating (4.0)` and `reviews ≥ rating_gate.min_reviews (50)` → `passed`; else approval needs a `rating_gate_reason` → `overridden`. The rating itself is never stored. |
 | `approve_match(candidate, spot)` | Upsert mention only | Approving the same candidate twice does nothing |
 | `override(spot, field, value, reason)` | Set the `*_override` column | Reason required |
 | `pin(spot_or_candidate, lat, lng, method)` | Set location | `method` is phone GPS or coordinates copied from openstreetmap.org. Never a click on Google tiles (D7). |
@@ -236,6 +236,7 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 | LLM extraction | Gemini API, structured JSON output | Separate GCP project with no billing; model set in config (spike S1) |
 | Geocoding | Nominatim (≤ 1 req/s, cached) + GPS or OSM pins | No Google geocoding (D7) |
 | Map display | Google Maps JS (`@vis.gl/react-google-maps`) | Key locked to the site; hard daily quota |
+| Rating soft gate | Maps JS Places library, fetching the rating by `place_id` in `/admin` only | Only `place_id` is stored (cacheable under Google policy); live call per approval |
 | Web | React + TypeScript + Vite + Tailwind | One app (D15) |
 | Hosting | Cloudflare Pages or Vercel free | Picked in M2 |
 | CI | GitHub Actions: lint, unit tests, data tests against a `postgis/postgis` container, secret scan | On every push |
@@ -253,8 +254,9 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 | Google Geocoding | Only `place_id` is clearly cacheable; lat/lng caching is limited to 30 days for several Google APIs | ✅ [service terms](https://cloud.google.com/maps-platform/terms/maps-service-terms?authuser=4), [archived 2025](https://cloud.google.com/archive/maps-platform/terms/maps-service-terms-20250501) | Supports D7 |
 | Nominatim | ≤ 1 req/s, custom User-Agent; periodic bulk use discouraged | ✅ [policy](https://operations.osmfoundation.org/policies/nominatim/) | Geocode new candidates only (tens per week); cache every result |
 | Nominatim precision | Small Indian eateries often resolve only to the locality | ⚠️ Expected, not measured | S3 measures how often we get POI-level hits |
-| Reddit Data API | Free for **non-commercial** use, 100 queries/min with OAuth | ⚠️ [third-party summary](https://apiserpent.com/blog/free-reddit-api); a possible change on 2026-10-31 is unconfirmed | **S4 runs before S2**; a public or commercial v2 needs a contract |
-| YouTube | Developer policies restrict downloads and third-party access; nothing explicit on transcripts | ⚠️ [policies](https://developers.google.com/youtube/terms/developer-policies) | D20 is decided in S5 |
+| Reddit Data API | Self-service closed; new apps need pre-approval; new requests reportedly stopped 2026-10-31; 48 h deletion sync | ❌ S4: [report](spikes/00-report.md) (secondary sources; official pages block fetching) | Automated Reddit ingestion not viable; see D36 |
+| YouTube | Developer policies restrict downloads and third-party access; nothing explicit on transcripts | ⚠️ [policies](https://developers.google.com/youtube/terms/developer-policies) | Avoided: transcripts arrive only through paste-in import (D20) |
+| Google Places rating | Only `place_id` may be cached; other content can't be stored; ratings shown with Google attribution, separate from our data. `rating` is billed at Enterprise tier: 1,000 free/month (7,000 India) | ✅ caching ([policies](https://developers.google.com/maps/documentation/places/web-service/policies?authuser=6)); ⚠️ tier, since Google pages disagree ([data fields](https://developers.google.com/maps/documentation/places/web-service/data-fields?authuser=1)) | Check live at approval only (tens/month); S8 confirms the SKU; per-API quota |
 
 ## 11. Scale path (what breaks first)
 
@@ -273,7 +275,7 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 
 | Risk | Mitigation |
 |---|---|
-| Reddit or YouTube terms block automated reading | M2 works with manual and friend input alone; each source sits behind its own adapter |
+| Reddit API access never granted | Paste-in import (M3) covers Reddit, YouTube and blogs by hand; the M4 adapter is built only if approval arrives |
 | The LLM makes up spots or follows injected instructions | Evidence must match the raw text word for word; schema-only output; human approval (§8) |
 | Wrong merges | Thresholds measured with `pg_trgm` (the production function); name+area matches are suggestions only; merges show both records first and are logged |
 | Imprecise geocodes put pins in the wrong place | Publishing requires POI precision or a manual pin |

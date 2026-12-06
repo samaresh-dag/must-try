@@ -17,6 +17,8 @@ How we work comes from the global `~/.claude/CLAUDE.md`. This file only holds pr
 - The pipeline never overwrites a human decision or an `*_override` column. Derived values live only in `spot_scores`.
 - Anonymous users read only `public_spots` (via `get_nearby_spots`) and write only through `submit_suggestion()`.
 - Coordinates come from Nominatim (POI precision) or GPS/OSM pins; never from Google geocoding or Google tiles (D7).
+- From Google we store only `place_id`. The Google rating is checked live at approval (soft gate, D37) and never stored.
+- No automated Reddit or YouTube fetching. Those come in through paste-in import (D36) unless Reddit approves API access.
 - Unknown is NULL (price, value score, fame), never 0 or a default label.
 - Authors and IPs are stored only as salted hashes.
 - Thresholds and limits go in `pipeline/config.yaml`.

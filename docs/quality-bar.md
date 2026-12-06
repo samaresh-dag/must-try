@@ -20,7 +20,8 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] Extraction measured on 5 threads (hand-labelled). Report counts (TP/FP/FN) per field plus a 95% Wilson interval. Targets labelled provisional.
 - [ ] Nominatim POI hit rate measured on ≥ 30 known Bengaluru spots
 - [ ] Dedupe: ≥ 50 labelled pairs (from OSM eateries + S2 output), scored with **`pg_trgm similarity()`** in local PostGIS. Thresholds chosen with counts + interval reported.
-- [ ] D13, D18, D20, D30 moved to Agreed or changed
+- [ ] Places `rating` SKU and free cap confirmed in the console (S8)
+- [ ] D13, D18, D30 moved to Agreed or changed
 
 ## 01: Schema
 - [ ] Migrations apply from scratch in CI; re-applying them is harmless
@@ -50,6 +51,8 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] Every run writes `pipeline_runs` plus one `check_results` row per check, failed runs included
 - [ ] Approve is atomic (`spots` + `spot_mentions` + `spot_events`, or nothing); approving twice changes nothing (tested)
 - [ ] `approve_new` refused without POI precision or a manual pin (tested)
+- [ ] Rating soft gate: a non-exempt format below `min_rating`/`min_reviews` can't be approved without `rating_gate_reason`; exempt formats skip it (tested with a fake rating provider)
+- [ ] No column anywhere stores a Google rating or review count (schema catalog test)
 - [ ] A replay with a new `extractor_version` creates no duplicate mentions (tested with a fake extractor)
 
 ## 02b: Friend form
@@ -85,8 +88,9 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] Keep-alive runs on schedule (D18)
 - [ ] Outside watchdog alerts when no successful run arrives within N days *(config)*. Tested by skipping a ping.
 
-## 08: Reddit source / 09: YouTube source
-- [ ] Uses only access confirmed as allowed in S4/S5
+## 08: Paste-in import / 09: Reddit API adapter (conditional)
+- [ ] 08: source URL required and normalised; pasting the same item twice creates nothing new; an optional author handle is stored only as a hash
+- [ ] 09: built only if Reddit approves access; deleted or removed items are redacted within 48 h *(config)* (tested with a fake API)
 - [ ] Reads page by page: peak RSS on a 100-thread backfill ≤ 1.2× peak on 10 threads
 - [ ] Every candidate's evidence appears word for word in its raw text (automatic check)
 - [ ] Precision ≥ provisional target on a held-out labelled set; target re-measured and logged
