@@ -17,7 +17,7 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] S4 (Reddit terms) finished **before** S2 fetches any Reddit data
 - [ ] Every ⚠️ row in design §10 is either ✅ with a source link, or turned into a stated risk
 - [x] Gemini: provisional model chosen; key's project has **no billing** and runs on the free tier (S1). RPM/RPD not recorded (D51)
-- [ ] Extraction measured on 5 threads (hand-labelled). Report counts (TP/FP/FN) per field plus a 95% Wilson interval. Targets labelled provisional.
+- [x] Extraction measured on 5 threads (hand-labelled). Report counts (TP/FP/FN) per field plus a 95% Wilson interval. Targets labelled provisional. (S2, D53)
 - [ ] Nominatim POI hit rate measured on ≥ 30 known Bengaluru spots
 - [ ] Dedupe: ≥ 50 labelled pairs (from OSM eateries + S2 output), scored with **`pg_trgm similarity()`** in local PostGIS. Thresholds chosen with counts + interval reported.
 - [ ] Places `rating` SKU and free cap confirmed in the console (S8)

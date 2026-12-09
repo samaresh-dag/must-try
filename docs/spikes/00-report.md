@@ -226,3 +226,39 @@ One structured-extraction call per model, `temperature=0`, JSON schema output, o
 
 ### Decisions (2026-12-10)
 D18 (keep-alive as the daily job's last step), D30 (Healthchecks.io) and the new D52 (weekly encrypted backup, restore-tested) are Agreed. Known gap: the 60-day GitHub disable is triggered by no commits, not by no runs. The watchdog reports it within a day, and the fix is one click (`gh workflow enable`).
+
+## S2: Extraction accuracy (2026-12-10)
+
+**Set-up:** 5 texts pasted by the owner: two personal notes, a Reddit thread with its page UI text and a username, a reply, and a negative post. Hand-labelled gold: **6 place mentions** (Upahara Darshini, Sendhoor, Hole in the Wall ×2, Terra byte, Koshys). It also contains traps that must **not** be extracted: an unnamed bajji place "round the corner", and "Udupi-style stores, high end restaurants, 5 star hotels". Script: `spikes/s2_eval.py`. Texts and raw outputs stay in git-ignored `spikes/data/` (they contain a Reddit username).
+
+**Results** (place = name found; field scores only on found places; 95% Wilson interval):
+
+| Model / prompt | Places TP/FP/FN | Area | Value signal | Hype | Price null | Evidence substring | Dish TP/FP/FN | Median s/text |
+|---|---|---|---|---|---|---|---|---|
+| flash-lite / v1 | 6/0/0 | 6/6 | 5/6 | 6/6 | 6/6 | 6/6 | 4/8/0 | 1.5 |
+| flash-lite / v2 | 6/0/0 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 4/3–4/0 | 2.9 |
+| flash-lite / v3 (run 1) | 5/0/**1** | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 4/0/0 | 1.1 |
+| flash-lite / v3 (runs 2, 3) | 6/0/0 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 4/2/0 | 1.3–1.5 |
+| flash / v1 | 6/0/0 | 6/6 | 6/6 | 6/6 | 6/6 | 6/6 | 4/5/0 | **82.8** |
+| flash / v2 | gave up: 503 "high demand" after 6 retries | | | | | | | |
+
+6/6 place precision has a 95% interval of **0.61–1.00**: the sample is far too small for a firm target.
+
+**What we learned**
+1. **Generic places were skipped by every run**, including the Udupi trap that failed in S1. Both the unnamed bajji place and "5 star hotels" stayed out.
+2. **Dishes are the weak field.** v1 lists anything named ("omlettes", "pancakes", "mexican samosa"), even when it is mocked. v3 removes most of these. A sarcastic "baked beans and coffee" still gets through in 2 of 3 runs. → Dishes are **suggestions the admin edits** at approval.
+3. **Temperature 0 is not deterministic.** The same v3 prompt on the same text dropped Terra byte in 1 of 3 runs. → Cache every `ok` extraction per `extractor_version` (already in the design); never re-extract silently.
+4. **flash is not worth it**: no accuracy gain on this set, ~50× slower, and it gave up on 503s.
+5. No guessed prices; every evidence quote is an exact substring of the text.
+
+**Provisional target** (re-measured on a held-out set in M3): place precision ≥ 0.9 and recall ≥ 0.8 on ≥ 30 place mentions; value signal ≥ 0.85.
+
+**Labels to confirm with the owner:** Upahara Darshini = worth_it ("quite good", nostalgia). Terra byte's area = Koramangala, implied by "across the road from HITW".
+
+**Decision:** D53.
+
+## S3 prep: local PostGIS (2026-12-10)
+- `postgis/postgis` has **no arm64 image**. On Apple silicon it runs as `--platform linux/amd64` under emulation; CI uses the same amd64 image natively.
+- `postgis/postgis:17-3.5` (Postgres 17.5, PostGIS 3.5) on port 56543, because 54329 was taken by another local Postgres.
+- `spikes/s3_load.py`: DuckDB → batched `COPY` of the Overture Bengaluru extract. **209,191 places (18,581 food) in 8 s, 128 MB peak RSS.** GiST index on location, GIN trigram index on name.
+
