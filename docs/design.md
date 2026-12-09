@@ -300,9 +300,8 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 
 | Service | What we rely on | Status | Impact |
 |---|---|---|---|
-| Supabase Free | 500 MB DB, 5 GB egress, **paused after 1 week of inactivity**, 2 free projects | ✅ [pricing](https://supabase.com/pricing) | Keep-alive needed (D18); S6 checks what counts as "activity" |
-| GitHub Actions | Scheduled workflows **disabled after 60 days without repo activity** | ⚠️ Community sources only: [keepalive action README](https://github.com/efrecon/gh-action-keepalive), [community](https://github.com/orgs/community/discussions/184653) (community sources) | Heartbeat and pipeline share this single point of failure, so an outside watchdog is needed (D30) |
-| GitHub Actions | Free minutes for public repos; whether the 60-day rule is public-repo only; whether a warning email is sent | ⚠️ Not confirmed | S6 |
+| Supabase Free | 500 MB DB, 5 GB egress, 2 free projects; **paused after ~7 days of low activity** (API calls count; warning email a week before); **no automatic backups** | ✅ S6 ([pausing](https://supabase.com/docs/guides/platform/free-project-pausing), [backups](https://supabase.com/docs/guides/platform/backups)) | Daily keep-alive call (D18); own encrypted backups (D52) |
+| GitHub Actions | Free for public repos; scheduled workflows **disabled after 60 days without activity (public repos)**; schedules can be delayed or dropped at the top of the hour; 6 h per job | ✅ S6 ([events](https://docs.github.com/en/actions/writing-workflows/choosing-when-your-workflow-runs/events-that-trigger-workflows), [billing](https://docs.github.com/en/billing/managing-billing-for-your-products/managing-billing-for-github-actions/about-billing-for-github-actions)); "activity" and warnings not documented | Odd-minute schedules; outside watchdog (D30) |
 | Gemini API | Free tier per project: works on the AI Studio-created "Gemini Project"; refused (403) for a Cloud Console project | ✅ S1 ([report](spikes/00-report.md), [troubleshooting](https://aistudio.google.com/docs/troubleshooting)) | Model in config (D51); limits not recorded; retry on 429/503 |
 | Google Maps | Dynamic Maps is an Essentials SKU: 10k free/month (70k for India-billed accounts) | ⚠️ [pricing (localized)](https://developers.google.com/maps/billing-and-pricing/pricing?hl=hi) | S7: check in the console, then set the quota |
 | Google Geocoding | Only `place_id` is clearly cacheable; lat/lng caching is limited to 30 days for several Google APIs | ✅ [service terms](https://cloud.google.com/maps-platform/terms/maps-service-terms?authuser=4), [archived 2025](https://cloud.google.com/archive/maps-platform/terms/maps-service-terms-20250501) | Supports D7 |
@@ -341,6 +340,7 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 | Fame inflated by one chatty author, or by spam | Fame counts distinct authors; friend-form rate limits; human queue |
 | Scheduler silently disabled → stale data and paused DB | Outside watchdog (D30) + "data refreshed N days ago" in the UI |
 | Too little data for a value score | NULL, shown as "value unknown" |
+| Supabase Free has no backups; raw data exists only there | Weekly encrypted `db dump` kept off-site (D52) |
 | Phone book noise (fake or misplaced places) | A phone-book point is used only for a **unique** match with confidence ≥ `ref.min_confidence`; you see the pin before approving; match rate is logged per run (D43) |
 | Phone book gaps (e.g. Smash Guys is in OSM, not Overture) | Friend drops a pin; Nominatim (OSM-based) fallback; OSM ingest in the scale path (D44) |
 | A truncated or failed release looks like mass closures | Load gate (§7): bad loads change 0 rows |

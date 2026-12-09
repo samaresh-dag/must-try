@@ -190,3 +190,35 @@ One structured-extraction call per model, `temperature=0`, JSON schema output, o
 **Rate limits: not recorded (D51).** The API doesn't report them. Expected volume is a handful of captures a day, far below any free limit, and 429/503 are handled by retry with backoff (a 503 was seen and recovered in this spike).
 
 **Provisional model choice (D13):** `gemini-3.5-flash-lite` as the default (fast and available), set in config. S2 compares it with `gemini-3.8-flash` on 5 labelled texts, because flash read sentiment more accurately here but was slow and overloaded. Single-call results only, not a benchmark.
+
+## S6: Scheduler, keep-alive, watchdog, backups (2026-12-09)
+
+### GitHub Actions (official docs)
+| Fact | Quote / source |
+|---|---|
+| 60-day disable applies to **public** repos | "In a public repository, scheduled workflows are automatically disabled when no repository activity has occurred in 60 days." ([events](https://docs.github.com/en/actions/writing-workflows/choosing-when-your-workflow-runs/events-that-trigger-workflows), [disabling](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-workflow-runs/disabling-and-enabling-a-workflow)) |
+| "Activity" and any warning before disabling | **Not documented** |
+| Schedules can be late or dropped | "can be delayed during periods of high loads… High load times include the start of every hour… some queued jobs may be dropped." → schedule at an odd minute (e.g. `17 3 * * *`) |
+| Cost | "free for standard GitHub-hosted runners in public repositories" ([billing](https://docs.github.com/en/billing/managing-billing-for-your-products/managing-billing-for-github-actions/about-billing-for-github-actions)) |
+| Limits | 6 h per job; 35 days per run; min interval 5 min ([limits](https://docs.github.com/en/actions/reference/limits)) |
+| Re-enable | `gh workflow enable`, or a commit that changes the cron line; no documented self-keepalive |
+| Artifacts | Public repos: retention 1–90 days (from a summary, not verbatim); public-repo artifact storage allowance not stated |
+
+### Supabase Free (official docs: [pausing](https://supabase.com/docs/guides/platform/free-project-pausing), [pricing](https://supabase.com/pricing), [backups](https://supabase.com/docs/guides/platform/backups))
+| Fact | Quote |
+|---|---|
+| Pause rule | Paused after "low activity over a 7-day period". "Typically a few user requests to the database each day… is enough." |
+| What counts | "making API calls to your project or sending requests via your connected application"; dashboard visits also count. Direct Postgres connections: not documented |
+| Warning | "A warning email roughly one week before the pause takes effect" plus a confirmation email |
+| Restore | Manual ("Resume project"); possible "for up to 1 year after it was paused"; data kept |
+| **Backups** | **Free plan: "Automatic backups: Not included"**; PITR not included. Docs recommend free projects "regularly export their data using the Supabase CLI `db dump`… and maintain off-site backups." |
+
+### Watchdog: Healthchecks.io ([pricing](https://healthchecks.io/pricing/), [docs](https://healthchecks.io/docs/))
+- Free "Hobbyist" plan: 20 checks, 100 log entries per check, email alerts. Whether a card is needed to sign up is not stated.
+- Dead-man switch: each job pings `https://hc-ping.com/<uuid>` on success (`/fail` on failure). If no ping arrives within period + grace, the check goes Down and sends an email.
+- Open source and self-hostable (scale-path option).
+
+### Conclusions
+1. **Keep-alive:** a daily tiny API call (anonymous `get_nearby_spots`) at an odd minute counts as activity. Supabase's own 1-week warning email is a second safety net.
+2. **Silent-death risk** (cron disabled after 60 quiet days, or dropped runs): the Healthchecks.io dead-man switch catches it from outside GitHub.
+3. **New finding: the Free plan has no backups.** Raw data is our immutable source of truth and lives only in Supabase, so we need our own off-site backup. A public repo's artifacts can be downloaded by others, so a dump must be **encrypted** before upload.
