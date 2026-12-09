@@ -25,7 +25,7 @@ flowchart LR
 | # | Spec | One-line scope | Milestone |
 |---|---|---|---|
 | 00 | [spikes](specs/00-spikes.md) | Check limits and terms; measure LLM precision, Nominatim POI hit rate, `pg_trgm` thresholds | M0 |
-| 01 | schema | Migrations: all tables, constraints, lookup tables, RLS, `public_spots`, `spot_scores` view, `get_nearby_spots`, `redact_raw` | M1 |
+| 01 | schema | Migrations: all tables, constraints, lookup tables, RLS, `public_spots`, `spot_scores` view, `get_nearby_spots`, `redact_raw`; weekly encrypted backup with restore test (D52) | M1 |
 | 02a | cli-ingest | `musttry ingest manual <file>` + fixture loader + Nominatim geocoder with cache and precision | M1 |
 | 03 | quality-gate | Row checks, batch gate, `pipeline_runs`/`check_results`, superseding and replay, **admin RPCs (design §6)**, and a `musttry approve` CLI that calls them | M1 |
 | 10 | phone-book | Overture monthly → load gate → `ref_places` with history; `search_places` picker RPC; matching rules; ref-change flags. Owns its own migration (01 creates the nullable `ref_source, ref_source_id` columns on candidates and spots) | M2 |

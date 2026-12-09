@@ -21,7 +21,7 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] Nominatim POI hit rate measured on ≥ 30 known Bengaluru spots
 - [ ] Dedupe: ≥ 50 labelled pairs (from OSM eateries + S2 output), scored with **`pg_trgm similarity()`** in local PostGIS. Thresholds chosen with counts + interval reported.
 - [ ] Places `rating` SKU and free cap confirmed in the console (S8)
-- [ ] D13, D18, D30 moved to Agreed or changed
+- [x] D13, D18, D30 moved to Agreed or changed (D52 added)
 
 ## 01: Schema
 - [ ] Migrations apply from scratch in CI; re-applying them is harmless
@@ -33,6 +33,7 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] `public_spots` excludes closed, merged and stale spots (fixture with one of each)
 - [ ] `get_nearby_spots` returns correct order and distances on a 10-row fixture (Asha Tiffins and Bob's Bar included)
 - [ ] `EXPLAIN` shows the GiST index used
+- [ ] **Backup (D52):** weekly job produces an encrypted dump; `pg_dump` major version ≥ the server's (checked with `select version()`); a CI job decrypts it, restores it into a scratch Postgres and row counts match the source
 
 ## 02a: CLI ingest (M1)
 - [ ] `ingest manual` writes raw → candidates only; never `spots`
@@ -105,7 +106,7 @@ A spec is **done** only when every box in its section *and* the global section i
 
 ## 07: Freshness and watchdog
 - [ ] Spots past `freshness.hide_after_days[format]` are hidden, still in the DB, and come back after `reconfirm`
-- [ ] Keep-alive runs on schedule (D18)
+- [ ] Keep-alive API call runs as the last step of the daily job, at an odd minute (D18)
 - [ ] Outside watchdog alerts when no successful run arrives within N days *(config)*. Tested by skipping a ping.
 
 ## 08: Capture import (bookmarklet + paste-in) / 09: Reddit API adapter (conditional)

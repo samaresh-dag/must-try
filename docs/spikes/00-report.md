@@ -202,7 +202,8 @@ One structured-extraction call per model, `temperature=0`, JSON schema output, o
 | Cost | "free for standard GitHub-hosted runners in public repositories" ([billing](https://docs.github.com/en/billing/managing-billing-for-your-products/managing-billing-for-github-actions/about-billing-for-github-actions)) |
 | Limits | 6 h per job; 35 days per run; min interval 5 min ([limits](https://docs.github.com/en/actions/reference/limits)) |
 | Re-enable | `gh workflow enable`, or a commit that changes the cron line; no documented self-keepalive |
-| Artifacts | Public repos: retention 1–90 days (from a summary, not verbatim); public-repo artifact storage allowance not stated |
+| Artifacts | Default 90 days; "For public repositories: you can change this retention period to anywhere between 1 day or 90 days" ([retention](https://docs.github.com/en/organizations/managing-organization-settings/configuring-the-retention-period-for-github-actions-artifacts-and-logs-in-your-organization)). Download needs "Read access to the repository" ([download](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)); for a public repo that is everyone, so dumps must be encrypted |
+| Runner Postgres | Ubuntu 24.04 image lists "PostgreSQL 16.16" ([runner readme](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md)); the client version is inferred, not listed. Supabase's project version not found in the docs read; check with `select version()` in spec 01. `supabase db dump` "Runs `pg_dump` in a container", so it likely needs Docker ([CLI](https://supabase.com/docs/reference/cli/supabase-db-dump)) |
 
 ### Supabase Free (official docs: [pausing](https://supabase.com/docs/guides/platform/free-project-pausing), [pricing](https://supabase.com/pricing), [backups](https://supabase.com/docs/guides/platform/backups))
 | Fact | Quote |
@@ -222,3 +223,6 @@ One structured-extraction call per model, `temperature=0`, JSON schema output, o
 1. **Keep-alive:** a daily tiny API call (anonymous `get_nearby_spots`) at an odd minute counts as activity. Supabase's own 1-week warning email is a second safety net.
 2. **Silent-death risk** (cron disabled after 60 quiet days, or dropped runs): the Healthchecks.io dead-man switch catches it from outside GitHub.
 3. **New finding: the Free plan has no backups.** Raw data is our immutable source of truth and lives only in Supabase, so we need our own off-site backup. A public repo's artifacts can be downloaded by others, so a dump must be **encrypted** before upload.
+
+### Decisions (2026-12-10)
+D18 (keep-alive as the daily job's last step), D30 (Healthchecks.io) and the new D52 (weekly encrypted backup, restore-tested) are Agreed. Known gap: the 60-day GitHub disable is triggered by no commits, not by no runs. The watchdog reports it within a day, and the fix is one click (`gh workflow enable`).

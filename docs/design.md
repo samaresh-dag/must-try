@@ -294,7 +294,8 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 | Web | React + TypeScript + Vite + Tailwind | One app (D15) |
 | Hosting | Cloudflare Pages or Vercel free | Picked in M2 |
 | CI | GitHub Actions: lint, unit tests, data tests against a `postgis/postgis` container, secret scan | On every push |
-| Watchdog | Outside dead-man-switch monitor *(service chosen in S6; needs approval, D30)* | Alerts if no successful run in N days |
+| Watchdog | Healthchecks.io free plan (D30) | Each job pings on success; email if a ping is missing |
+| Backups | Weekly encrypted dump as a GitHub Actions artifact, 90 days (D52) | Restore tested in CI |
 
 ## 10. External limits (checked 2026-12-06)
 
