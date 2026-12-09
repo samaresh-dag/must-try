@@ -154,3 +154,39 @@ Name-regex counts in the S10 OSM and S10c Overture Bengaluru extracts (food plac
 | "udupi" | 122 | 112 |
 
 Counts are regex hits, not unique real places (some are branches, some are unrelated names).
+
+## S1: Gemini free tier (2026-12-09)
+
+**Result: ✅ the free tier works on an AI Studio-created project (`Gemini Project`, shown as "Free tier" in AI Studio). ❌ It was refused for the project created in the Cloud Console (attempt 1 below).**
+
+| Check | Result |
+|---|---|
+| Key loads; `.env` git-ignored, mode 600 | ✅ |
+| `models.list` | ✅ 27 generateContent models visible (incl. gemini-2.5/3.x flash and flash-lite, gemma-4) |
+| `generateContent` on gemini-3.8-flash, 3.5-flash-lite, 3.1-flash-lite, 2.5-flash-lite | ❌ all `403 PERMISSION_DENIED`: "The Gemini API free tier is not available for this project. To use the Gemini API, please set up billing…" |
+
+From the official docs ([troubleshooting](https://aistudio.google.com/docs/troubleshooting), [billing](https://aistudio.google.com/docs/billing)):
+- "Not all Google Cloud projects or accounts are eligible for the Gemini API free tier." Eligibility is "evaluated at the Google Cloud project level."
+- "Creating a new API key in the same project won't resolve the error."
+- A separate status, "Verification needed" (`FREE_TIER_VERIFICATION_REQUIRED`), can be fixed by verifying with a mobile device. Our error is not that one.
+- Paid tier: link billing and **prepay at least $5**. When prepaid credit reaches $0, requests fail with 402, so **prepay works as a hard spend cap**. Credits expire after 12 months. Project spend caps exist (experimental; billing data can lag about 10 minutes).
+- India is a supported country. Free-tier eligibility is still decided per project.
+
+Scripts: `spikes/s1_models.py`, `spikes/s1_probe.py`.
+
+### Attempt 2: key in the AI Studio-created "Gemini Project" (free tier badge)
+
+One structured-extraction call per model, `temperature=0`, JSON schema output, on a 2-sentence text (Asha Tiffins + Rameshwaram Cafe):
+
+| Model | Result | Latency | Tokens in/out | Notes |
+|---|---|---|---|---|
+| gemini-3.5-flash-lite | ✅ | 2.6 s | 84 / 306 | Correct: Asha Tiffins, pudi masala dosa, ₹60 `dish`, `worth_it`; Rameshwaram `is_hype=true`. Every evidence string is an exact substring. |
+| gemini-3.1-flash-lite | ✅ | 1.7 s | 84 / 306 | Same output as above |
+| gemini-3.8-flash | ⚠️ 503 "high demand", then ✅ on retry | **107 s** | 84 / 198 | Stricter: "Skip the Udupi place" → `not_worth_it` (flash-lite said `neutral`); Asha's area left NULL (not stated directly). Same correct dish, price and hype values. |
+| gemini-2.5-flash-lite | ❌ 404 | — | — | "no longer available to new users" |
+
+**Prompt issue found:** both models also extracted the unnamed "Udupi place" as an eatery. Prompt v1 for S2 must exclude generic or unnamed references, and a row check should reject names without a proper noun.
+
+**Rate limits: not recorded (D51).** The API doesn't report them. Expected volume is a handful of captures a day, far below any free limit, and 429/503 are handled by retry with backoff (a 503 was seen and recovered in this spike).
+
+**Provisional model choice (D13):** `gemini-3.5-flash-lite` as the default (fast and available), set in config. S2 compares it with `gemini-3.8-flash` on 5 labelled texts, because flash read sentiment more accurately here but was slow and overloaded. Single-call results only, not a benchmark.
