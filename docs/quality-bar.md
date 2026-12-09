@@ -27,7 +27,7 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] Migrations apply from scratch in CI; re-applying them is harmless
 - [ ] Constraints tested: `reject_reason` NOT NULL when rejected; `spots.location` NOT NULL; format and reason foreign keys to lookup tables
 - [ ] **Raw append-only enforced:** UPDATE and DELETE on `raw_documents` fail for every role except through `redact_raw()`, which writes a log row (tested)
-- [ ] RLS tested as `anon`: SELECT on any table except `public_spots` is denied; INSERT is denied everywhere; only `get_nearby_spots` and `submit_suggestion` can be executed
+- [ ] RLS tested as `anon`: SELECT on any table except `public_spots` is denied; INSERT is denied everywhere; only `get_nearby_spots`, `submit_suggestion` and `search_places` can be executed
 - [ ] **Redaction reaches every copy:** after `redact_raw()`, the original text appears in no table (search test across raw, extractions, candidates and mentions)
 - [ ] Every `*_override` column has a derived partner with the same name stem and type (catalog test)
 - [ ] `public_spots` excludes closed, merged and stale spots (fixture with one of each)
@@ -50,23 +50,27 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] The pipeline never changes a human-decided candidate (`approved`, `merged`, admin-`rejected`) (tested)
 - [ ] Every run writes `pipeline_runs` plus one `check_results` row per check, failed runs included
 - [ ] Approve is atomic (`spots` + `spot_mentions` + `spot_events`, or nothing); approving twice changes nothing (tested)
-- [ ] `approve_new` refused without POI precision or a manual pin (tested)
+- [ ] `approve_new` refused unless POI precision (unique, confident phone-book match) or `friend_pick` / `gps_device` / `osm_manual` (tested, including a 2-match fixture → suggestion only)
+- [ ] `reject` requires a reason; `not_must_try` exists in `reject_reasons`
 - [ ] Rating soft gate: a non-exempt format below `min_rating`/`min_reviews` can't be approved without `rating_gate_reason`; exempt formats skip it (tested with a fake rating provider)
 - [ ] No column anywhere stores a Google rating or review count (schema catalog test)
 - [ ] A replay with a new `extractor_version` creates no duplicate mentions (tested with a fake extractor)
 
 ## 10: Phone book (reference layer)
-- [ ] Loading the same Overture release (or OSM snapshot) twice changes nothing (row counts + business checksum)
-- [ ] History: a fixture of two releases produces the right new / changed (name, location >50 m, status) / dropped rows, with `valid_from/valid_to`
-- [ ] Overture read is bounded: peak RSS ≤ `ref.max_rss_mb` (default 512) for the configured regions (measured)
-- [ ] `anon` and logged-in non-admins can't read `ref_places` (RLS test); the public typeahead returns Overture places only
-- [ ] No public column holds an OSM ID or OSM tag (catalog test)
-- [ ] Map shows "© OpenStreetMap contributors" and Overture attribution
-- [ ] Match rate (candidates matched to a phone-book place) logged per run in `check_results`
+- [ ] Loading the same Overture release twice changes nothing (row counts + business checksum); `ref_loads` records both attempts
+- [ ] **Load gate:** a truncated fixture (e.g. 50% of rows) fails the gate, changes **0** rows in `ref_places`, writes `ref_loads.status='rejected'` and `check_results`, and exits non-zero
+- [ ] A release older than the latest published one is refused
+- [ ] History: a two-release fixture gives the right new / changed (name, move > `ref.move_threshold_m`, status, category) / dropped rows with `valid_from_release/valid_to_release`
+- [ ] **Watch:** in a two-release fixture where a linked place is dropped and another is marked closed, exactly 2 `ref_flag` events are written; a re-run writes 0 more; `spots` is unchanged
+- [ ] Overture read is bounded: peak RSS ≤ `ref.max_rss_mb` (default 512) for the configured regions, measured **on a GitHub Actions runner**
+- [ ] `anon` can't SELECT `ref_places` or `ref_loads` (RLS test); `search_places` refuses < 3 chars, returns ≤ 5 rows, is rate-limited, and returns only Overture rows
+- [ ] **"Public" defined:** the columns of `public_spots` plus the outputs of `get_nearby_spots` and `search_places`. A catalog test checks none of them is an OSM ID, OSM tag or ref natural key
+- [ ] Match rate and miss rate logged per run in `check_results`
 
 ## 02b: Friend form
 - [ ] Only path in is `submit_suggestion()`; the request is validated server-side (lengths, required fields, region)
-- [ ] The 6th submission within an hour from one IP is refused *(config)*. The trusted IP header is documented, and the limit is labelled best effort.; filled honeypot → stored as rejected with reason `spam`
+- [ ] The 6th submission within an hour from one IP is refused *(config)*. The trusted IP header is documented, and the limit is labelled best effort. A filled honeypot → stored as rejected with reason `spam`
+- [ ] Picking a place from `search_places` stores `friend_pick` + the natural key; "not listed" requires a pin or current location
 - [ ] No plain IPs or emails stored anywhere (schema check + test)
 - [ ] Text with `<script>` is shown escaped in the admin UI (test)
 
@@ -77,7 +81,10 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] Fame counts distinct authors: 5 mentions from 1 author ≠ famous (test)
 - [ ] `spot_scores` is a view; reading it never changes `*_override` columns; `public_spots` prefers the override (test)
 - [ ] Friend and admin mentions (author_hash NULL) don't count toward fame (test)
-- [ ] `is_hype_derived` true only when famous and hype share ≥ threshold; no label text anywhere uses negative words (fixture: Rameshwaram-like spot → "Famous · Hype")
+- [ ] Hype counts distinct public authors: 1 author with 5 hype mentions → not Hype; overridden fame → Hype follows the effective fame (tests)
+- [ ] Hidden gem: a friend-only spot (fame NULL) → "Hidden gem" (fixture); label combinations match design §3b
+- [ ] `recheck_flag` raised when the not-worth-it author share crosses the threshold; never visible in any public output (test)
+- [ ] No public label or UI string contains negative words ("overrated", "not worth") (string test). Fixture: Rameshwaram-like spot → "Famous · Hype"
 - [ ] On the fixture, Asha Tiffins scores above Bob's Bar
 
 ## 05: Radar UI
@@ -86,6 +93,7 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] Header shows "data refreshed N days ago"
 - [ ] Maps key locked to the site; per-API daily quota set (console screenshot)
 - [ ] Location permission denied → area search still works
+- [ ] Map shows "© OpenStreetMap contributors" and Overture Maps attribution
 
 ## 06: Admin UI
 - [ ] Only allowlisted emails can open `/admin` (tested with a non-admin account)
@@ -98,8 +106,9 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] Keep-alive runs on schedule (D18)
 - [ ] Outside watchdog alerts when no successful run arrives within N days *(config)*. Tested by skipping a ping.
 
-## 08: Paste-in import / 09: Reddit API adapter (conditional)
-- [ ] 08: bookmarklet sends only the page URL + selected/visible text you chose; it never fetches anything by itself
+## 08: Capture import (bookmarklet + paste-in) / 09: Reddit API adapter (conditional)
+- [ ] 08: bookmarklet opens `/admin/import?url=…&text=…` as a **prefilled form behind the admin login**; it holds no token or secret; it never fetches anything by itself
+- [ ] 08: tested on reddit.com and instagram.com in desktop and mobile browsers (result recorded, including any CSP or in-app limits)
 - [ ] 08: source URL required and normalised; pasting the same item twice creates nothing new; an optional author handle is stored only as a hash
 - [ ] 09: built only if Reddit approves access; deleted or removed items are redacted within 48 h *(config)* (tested with a fake API)
 - [ ] Reads page by page: peak RSS on a 100-thread backfill ≤ 1.2× peak on 10 threads

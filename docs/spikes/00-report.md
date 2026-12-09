@@ -139,3 +139,18 @@ Script: [spikes/s10_compare.py](../../spikes/s10_compare.py). Overture release `
 IDs are stable enough to track history between releases (SCD2).
 
 **OSM licence:** see design §7 and D41. The [OSMF Geocoding Guideline](https://osmfoundation.org/wiki/Licence/Community_Guidelines/Geocoding_-_Guideline) (endorsed 2017-08-24) says individual geocoding results "may be stored and used together with other proprietary or third party data without having a share-alike impact", provided only names, addresses or lat/lon are kept and the collection is not a systematic aggregation of all features in a city-sized area. Storing OSM node IDs publicly is not settled by the guideline, so we keep them private. The [Collective Database Guideline](https://osmfoundation.org/wiki/Licence/Community_Guidelines/Collective_Database_Guideline_Guideline) is less clear for our merge pattern, so we rely on the geocoding route. Attribution to OpenStreetMap is required.
+
+## S10e: Owner's example places in the phone-book data (2026-12-07)
+
+Name-regex counts in the S10 OSM and S10c Overture Bengaluru extracts (food places only). These numbers are quoted in design §3b and D38.
+
+| Pattern | OSM | Overture |
+|---|---|---|
+| "asha tiffin" | 3 | 1 |
+| "smash guy" | 3 | **0** |
+| "babai" | 5 | 4 (incl. "Babai Tiffins", "Babai Hotels", "babai cafe") |
+| "rameshwaram" | 4 | 4 |
+| "srinidhi" | 11 | 10 (incl. one Domino's at "Srinidhi Landmark" and a juice centre) |
+| "udupi" | 122 | 112 |
+
+Counts are regex hits, not unique real places (some are branches, some are unrelated names).
