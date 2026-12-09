@@ -64,7 +64,9 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] **Watch:** in a two-release fixture where a linked place is dropped and another is marked closed, exactly 2 `ref_flag` events are written; a re-run writes 0 more; `spots` is unchanged
 - [ ] Overture read is bounded: peak RSS ≤ `ref.max_rss_mb` (default 512) for the configured regions, measured **on a GitHub Actions runner**
 - [ ] `anon` can't SELECT `ref_places` or `ref_loads` (RLS test); `search_places` refuses < 3 chars, returns ≤ 5 rows, is rate-limited, and returns only Overture rows
-- [ ] **"Public" defined:** the columns of `public_spots` plus the outputs of `get_nearby_spots` and `search_places`. A catalog test checks none of them is an OSM ID, OSM tag or ref natural key
+- [ ] **"Public" defined:** the columns of `public_spots` plus the outputs of `get_nearby_spots` and `search_places`. A catalog test checks none is an OSM ID or OSM tag, and that `public_spots`/`get_nearby_spots` expose no ref key (`search_places` may return the Overture ID)
+- [ ] `search_places`: the 31st call in a minute from one IP hash is refused *(config)*; `submit_suggestion` rejects a picked ID that isn't in current `ref_places`
+- [ ] First load publishes without a delta check (logged); `ref publish --force --reason` publishes a gated-out release and records the reason
 - [ ] Match rate and miss rate logged per run in `check_results`
 
 ## 02b: Friend form
@@ -107,7 +109,7 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] Outside watchdog alerts when no successful run arrives within N days *(config)*. Tested by skipping a ping.
 
 ## 08: Capture import (bookmarklet + paste-in) / 09: Reddit API adapter (conditional)
-- [ ] 08: bookmarklet opens `/admin/import?url=…&text=…` as a **prefilled form behind the admin login**; it holds no token or secret; it never fetches anything by itself
+- [ ] 08: bookmarklet opens `/admin/import` **behind the admin login** with the page URL only; the selected text is sent by form POST (or `postMessage`), **never in the URL**; it holds no token or secret; it never fetches anything by itself
 - [ ] 08: tested on reddit.com and instagram.com in desktop and mobile browsers (result recorded, including any CSP or in-app limits)
 - [ ] 08: source URL required and normalised; pasting the same item twice creates nothing new; an optional author handle is stored only as a hash
 - [ ] 09: built only if Reddit approves access; deleted or removed items are redacted within 48 h *(config)* (tested with a fake API)
