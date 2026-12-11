@@ -28,8 +28,8 @@ flowchart LR
 | 01 | schema | Migrations: all tables, constraints, lookup tables, RLS, `public_spots`, `spot_scores` view, `get_nearby_spots`, `redact_raw`; weekly encrypted backup with restore test (D52) | M1 |
 | 02a | cli-ingest | `musttry ingest manual <file>` + fixture loader + Nominatim geocoder with cache and precision | M1 |
 | 03 | quality-gate | Row checks, batch gate, `pipeline_runs`/`check_results`, superseding and replay, **admin RPCs (design §6)**, and a `musttry approve` CLI that calls them | M1 |
-| 10 | phone-book | Overture monthly → load gate → `ref_places` with history; `search_places` picker RPC; matching rules; ref-change flags. Owns its own migration (01 creates the nullable `ref_source, ref_source_id` columns on candidates and spots) | M2 |
-| 02b | friend-form | `submit_suggestion()` RPC + web form with the place picker or pin (rate limit, honeypot) | M2 |
+| 10 | phone-book | OSM monthly Overpass snapshot → load gate → `ref_places` with history; matching rules (proposals only); ref-change flags; ODbL spot-locations export. Owns its own migration (01 creates the nullable `ref_source, ref_source_id` columns on candidates and spots) | M2 |
+| 02b | friend-form | `submit_suggestion()` RPC + web form: name, area, optional GPS or pin on an OSM-tile map (rate limit, honeypot) | M2 |
 | 04 | value-score | `spot_scores` view logic: value, fame, dishes, spend; `score_version` | M2 |
 | 05 | radar-ui | Near-me map, filter pills, spot card, "Open in Google Maps", "data refreshed N days ago" | M2 |
 | 06 | admin-ui | Web front end over the admin RPCs: queue, override, merge view, pin, reconfirm, close | M2 |

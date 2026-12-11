@@ -15,13 +15,13 @@ How we work comes from the global `~/.claude/CLAUDE.md`. This file only holds pr
 - Identity: source item = `(source_type, external_id)`. Mentions are keyed on it; never a counter.
 - `raw_documents` is append-only; the only exception is the logged `redact_raw()`.
 - The pipeline never overwrites a human decision or an `*_override` column. Derived values live only in `spot_scores`.
-- Anonymous users read only `public_spots` (via `get_nearby_spots`), search places only through the limited `search_places()`, and write only through `submit_suggestion()`.
-- Coordinates come from a friend's pick, a unique confident phone-book match, Nominatim (POI precision) or GPS/OSM pins; never from Google geocoding or Google tiles (D7, D49).
+- Anonymous users read only `public_spots` (via `get_nearby_spots`) and write only through `submit_suggestion()`. There is no public place search.
+- **The admin chooses every final pin** (D55), from: a phone-book (OSM) proposal, Nominatim (POI precision), the friend's optional hint (phone GPS or a pin on the OSM-tile map) or an own pin. Never Google geocoding, Google tiles or coordinates copied from Google Maps (D7).
 - From Google we store only `place_id`. The Google rating is checked live at approval (soft gate, D37) and never stored.
 - No automated Reddit, YouTube, Instagram, Zomato or Swiggy fetching. Those come in through the bookmarklet or paste-in (D36, D40).
-- The phone book (`ref_places`, Overture only in v1, D44) is **never shown on the map by itself**. A place is listed only when a person vouches for it and an admin approves it as worth trying (D45).
+- The phone book (`ref_places`, OSM via monthly Overpass snapshots, D54) is private and **never shown on the map by itself**. A place is listed only when a person vouches for it and an admin approves it as worth trying (D45).
 - Phone-book loads go through a gate; a failed gate changes nothing. Closures only flag a re-check, never auto-close (D47, D48).
-- OSM data is used only per spot (name, lat/lon); OSM IDs and tags are never public; the map credits OSM and Overture (D41).
+- Public spot names + coordinates are offered under ODbL; our labels, dishes and scores stay ours; OSM IDs and tags are never public; the map credits OSM (D56).
 - Stored data is honest (`not_worth_it` exists privately); **public wording is never negative**: "Hype", never "overrated" (D39, D45).
 - Unknown is NULL (price, value score, fame), never 0 or a default label.
 - Authors and IPs are stored only as salted hashes.

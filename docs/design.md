@@ -1,6 +1,6 @@
 # MustTry: Design Doc (v1)
 
-> Status: **Draft for approval** (rev 4: Overture-only phone book, friend place picker, only worthy places, review R3 fixes) · Date: 2026-12-09 · Decisions: [decisions.md](decisions.md) · Done criteria: [quality-bar.md](quality-bar.md) · Plan: [milestones.md](milestones.md)
+> Status: **Draft for approval** (rev 5: OSM phone book, admin picks the final pin, friend may add GPS/pin, open pin data under ODbL) · Date: 2026-12-11 · Decisions: [decisions.md](decisions.md) · Done criteria: [quality-bar.md](quality-bar.md) · Plan: [milestones.md](milestones.md)
 >
 > Numbers in `code` with a config key (e.g. `dedupe.radius_m = 150`) are **defaults in `pipeline/config.yaml`**, not fixed values. Spike 00 measures the important ones.
 
@@ -43,15 +43,15 @@ flowchart LR
   end
 
   subgraph Ref["Phone book (reference layer)"]
-    OV[Overture monthly release<br/>DuckDB over S3]
+    OV[OSM snapshot, monthly<br/>Overpass API, region bboxes]
     RL{Stage + load gate<br/>row count, drop rate}
-    REF[(ref_places<br/>history per release)]
+    REF[(ref_places<br/>history per snapshot)]
   end
 
   subgraph Pipeline["Pipeline (Python, GitHub Actions cron)"]
     RAW[(raw_documents<br/>append-only, PII hashed)]
     EX[(extractions<br/>cached per raw doc + version)]
-    GEO[Locate<br/>friend's pick / phone book → Nominatim → pin]
+    GEO[Propose a location<br/>phone book → Nominatim; friend's GPS/pin kept as a hint]
     CHK{Row checks<br/>+ batch gate}
     MT[Match to spot<br/>pg_trgm + PostGIS]
   end
@@ -66,13 +66,12 @@ flowchart LR
     RUNS[(pipeline_runs<br/>+ check_results)]
   end
 
-  ADMIN[/admin RPCs<br/>approve, override, merge,<br/>pin, reconfirm, close/]
+  ADMIN[/admin RPCs<br/>approve + choose pin, override,<br/>merge, pin, reconfirm, close/]
   WEB[Near-me map]
   WD[Outside watchdog<br/>dead-man switch]
 
   M & F & B & R --> RAW --> EX --> GEO --> CHK --> MT --> CAND
   OV --> RL --> REF --> GEO
-  REF -. search_places .-> F
   CAND --> ADMIN --> SPOT
   ADMIN --> EVT
   ADMIN --> MEN --> SC --> PUB
@@ -94,7 +93,7 @@ flowchart LR
 
 ## 3b. What reaches the map, and what never does
 
-The phone book (~18.6k Overture food places in Bengaluru, D44) is **never shown on the map**. It helps us **locate, tell apart and watch** places. A place reaches the map only when **a person vouches for it** (you, a friend, or a pasted thread, reel or video) **and you approve it as worth trying** (D45). Unworthy suggestions are rejected with the reason `not_must_try`, so they never appear.
+The phone book (OSM food places in our regions, ~7k in Bengaluru, D54) is **never shown on the map**. It helps us **locate, tell apart and watch** places. A place reaches the map only when **a person vouches for it** (you, a friend, or a pasted thread, reel or video) **and you approve it as worth trying** (D45). Unworthy suggestions are rejected with the reason `not_must_try`, so they never appear.
 
 ```
  PHONE BOOK (private)                MUST-TRY SIGNAL (people)                  MAP
@@ -106,11 +105,11 @@ The phone book (~18.6k Overture food places in Bengaluru, D44) is **never shown 
 ```
 
 The phone book's three jobs:
-1. **Locate:** exact coordinates for a vouched place (fixes Nominatim's locality-only results).
+1. **Locate:** proposes exact coordinates for a vouched place. **The admin chooses the final pin** (D55).
 2. **Tell apart:** 10 "Srinidhi Sagar"s, 4 Babai places. Matching uses name **and** distance.
-3. **Watch:** a later release marking a place closed flags the spot for you to re-check.
+3. **Watch:** a later snapshot where the place is gone or tagged closed flags the spot for you to re-check.
 
-It also powers the **place picker**: a friend types "Babai", sees up to 5 nearby matches on a mini-map, and picks the right branch (D46). If the place isn't listed (food trucks, new spots), they drop a pin or use their current location.
+**Who sets the pin (D55):** a friend gives name and area, and may add a location: "use my current location" (phone GPS) or a pin dropped on an OSM-based mini-map. That is stored as a **hint**. In `/admin` you see the hint, the phone-book proposal and Nominatim's answer side by side, and you choose the final pin (or drop your own). S3 showed why: typed areas failed for 6 of 25 places, and the two automatic sources disagreed on most of the rest.
 
 **Labels** are worked out from derived and override values (§5), never stored:
 
@@ -145,11 +144,11 @@ You paste a Reddit comment (published 2026-11-20) into the `/admin` import form:
       evidence:'Asha Tiffins 300m away, pudi masala dosa ₹60, totally worth it'}])
    ```
 
-3. **Locate and row checks.** Inside the Brookefield area (from the `areas` config), the phone book has exactly **one** Overture place whose name passes the `pg_trgm` threshold, with confidence ≥ `ref.min_confidence`. So the candidate takes its coordinates: `geocode_precision='poi'`, `location_method='ref_overture'`. (Several matches, or low confidence → a suggestion you resolve in `/admin`. A friend's own pick skips this step.) If the phone book had no match, Nominatim is tried next; if that only finds the locality, you drop a GPS pin. The row checks pass: the evidence appears word for word in the raw text, the point is inside a configured region (`checks.regions`), and the price is within `checks.price_inr = [10, 5000]`.
+3. **Propose a location, then row checks.** Inside the Brookefield area (from the `areas` config), the phone book has exactly **one** OSM place whose name and distance pass the S3b thresholds. The candidate gets it as its **proposed** location: `geocode_precision='poi'`, `location_method='ref_osm'`. (Several matches → all are listed for you. No match → Nominatim. A friend's GPS or pin is kept beside it as a hint.) Nothing is final until you choose the pin in step 5. The row checks pass: the evidence appears word for word in the raw text, the point is inside a configured region (`checks.regions`), and the price is within `checks.price_inr = [10, 5000]`.
 
 4. **Match.** Within `dedupe.radius_m` of the point there is a live spot with a similar name (`pg_trgm`), `spot_id=42`, so this is a **spatial match**. (Without a precise point it would be a name+area *suggestion* only.) You confirm it in `/admin`. Candidate key: `(extraction_id, item_index)`. A re-run updates this row and never creates another.
 
-5. **Approve and score.** You confirm the match.
+5. **Approve and score.** You check the proposed pin on the map and confirm the match.
    - The mention is upserted on the source item: `spot_mentions(spot 42, paste, <permalink>)`. An edited comment updates this row; it doesn't add a second one.
    - `spot_events` logs `approve_match`.
    - The `spot_scores` view now sees 4 distinct authors ≥ `fame.min_distinct_authors = 3`, so the spot counts as famous. The value score is high.
@@ -179,7 +178,7 @@ erDiagram
 | Extraction | unique `(raw_document_id, extractor_version)` | The LLM runs once per version, so replays are deterministic |
 | Candidate | unique `(extraction_id, item_index)` | Stable because extractions are stored |
 | Mention | PK `(spot_id, source_type, external_id)` | Editing a comment or changing the prompt version can't double-count |
-| Reference place | Natural key `(ref_source, ref_source_id)`; history rows keyed `(ref_source, ref_source_id, valid_from_release)` | Overture IDs looked stable across **one** release pair (97.9% of Oct→Nov 2026 Bengaluru food IDs persist, 0 re-IDs; S10d). Candidates and spots store the **natural key**, never a version row id, so links survive changes. |
+| Reference place | Natural key `(ref_source, ref_source_id)`, e.g. `('osm', 'node/247973288')`; history rows keyed `(ref_source, ref_source_id, valid_from_snapshot)` | Candidates and spots store the **natural key**, never a version row id, so links survive changes. OSM IDs change when a mapper redraws a node as a building outline (node → way): that looks like a drop plus a new place, which only flags a re-check (never auto-closes). Churn not measured yet (risk, §12). |
 
 **Superseding:** when a newer snapshot or a newer `extractor_version` produces candidates for the same source item, the older undecided candidates go to `status='superseded'`.
 
@@ -199,9 +198,9 @@ Either way, the batch gate runs again before anything leaves quarantine.
 | `extractions` | Raw/derived | `raw_document_id, extractor_version, output jsonb, status (ok/error), error, attempts` | Cache of LLM output, one row per version. Only `ok` rows are cached; `error` rows are retried up to `extract.max_attempts` (config). |
 | `pipeline_runs` | Ops | `run_id, job, git_sha, config jsonb, started_at, finished_at, status, counts jsonb` | One row per run, failed runs included |
 | `check_results` | Ops | `run_id, check_name, level (row/batch), status, observed, threshold` | Every check logged, pass or fail |
-| `ref_loads` | Reference ops | `ref_source, release, artifact_hash, row_count, dropped_count, status (staged/published/rejected), run_id` | One row per attempted load. A release older than the latest published one is refused. |
-| `ref_places` | Reference | `ref_source ('overture' in v1), ref_source_id, name, area, lat, lon, category, operating_status, confidence, valid_from_release, valid_to_release, is_current, is_dropped` | Type-2 history (SCD2). **A change** = normalised name differs, **or** moved > `ref.move_threshold_m` (default 50), **or** `operating_status` or `category` differs. **Dropped** (ID missing from a release) = `valid_to_release` set, `is_current=false`, `is_dropped=true`. Not readable by `anon`; reached only through `search_places()` (§7). |
-| `candidates` | Staging | spot fields + `ref_source, ref_source_id` (nullable), `run_id, geocode_precision, location_method (ref_overture/friend_pick/nominatim/gps_device/osm_manual), status, reject_reason → reject_reasons, matched_spot_id, match_method (spatial/name_area)` | `reject_reason` NOT NULL when `status='rejected'` |
+| `ref_loads` | Reference ops | `ref_source, snapshot_at (Overpass `osm_base` timestamp), artifact_hash, row_count, dropped_count, status (staged/published/rejected), run_id` | One row per attempted load. A snapshot older than the latest published one is refused. |
+| `ref_places` | Reference | `ref_source ('osm' in v1), ref_source_id, name, area, lat, lon, category (amenity/shop tag), operating_status (from `disused:`/`was:` lifecycle tags), valid_from_snapshot, valid_to_snapshot, is_current, is_dropped` | Type-2 history (SCD2). **A change** = normalised name differs, **or** moved > `ref.move_threshold_m` (default 50), **or** `operating_status` or `category` differs. **Dropped** (ID missing from a snapshot) = `valid_to_snapshot` set, `is_current=false`, `is_dropped=true`. **Never readable by `anon`**, through any table or function. Ways and buildings are stored as their centre point. |
+| `candidates` | Staging | spot fields + `ref_source, ref_source_id` (nullable), `run_id, geocode_precision, location_method (ref_osm/nominatim/friend_gps/friend_pin/admin_pin/gps_device), hint_lat, hint_lon, hint_method (friend_gps/friend_pin), status, reject_reason → reject_reasons, matched_spot_id, match_method (spatial/name_area)` | `reject_reason` NOT NULL when `status='rejected'` |
 | `spots` | Live | `name, area_name, landmark_hint, location NOT NULL, location_method, format → formats, status (active/closed/moved), closed_at, merged_into_spot_id, last_reconfirmed_at, ref_source, ref_source_id (private: not in `public_spots`), google_place_id, rating_gate (passed/overridden/exempt), rating_gate_reason, *_override columns`. **No Google rating column, by design** (D37). | Written **only** by admin RPCs (§6) |
 | `spot_mentions` | Live | PK above, plus `raw_document_id` (latest snapshot), `author_hash, dishes[], price_inr, price_kind (dish/per_person), value_signal (worth_it/not_worth_it/neutral), is_hype bool, evidence_snippet, source_published_at` | Lineage for every claim |
 | `spot_events` | Audit | `event_id, spot_id, action, actor, before jsonb, after jsonb, reason, at` | Append-only; one row per write to `spots` **or** per flag |
@@ -241,14 +240,14 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 
 | Action | Effect | Guard |
 |---|---|---|
-| `approve_new(candidate)` | Insert spot + mention | Only for places you judge **worth trying** (D45). Refused unless `geocode_precision='poi'` (from a unique, confident phone-book match) or `location_method IN ('friend_pick','gps_device','osm_manual')`. **Rating soft gate (D37):** formats in `rating_gate.exempt_formats` (food_truck, street_cart) → `exempt`. Otherwise the admin UI fetches the Google rating live by `place_id`. If `rating ≥ rating_gate.min_rating (4.0)` and `reviews ≥ rating_gate.min_reviews (50)` → `passed`; else approval needs a `rating_gate_reason` → `overridden`. The rating itself is never stored. |
+| `approve_new(candidate, location_choice)` | Insert spot + mention | Only for places you judge **worth trying** (D45). **You choose the pin (D55):** the phone-book or Nominatim proposal (POI precision only), the friend's hint, or your own pin; the choice is stored as `location_method` and logged. Locality-level points are refused. **Rating soft gate (D37):** formats in `rating_gate.exempt_formats` (food_truck, street_cart) → `exempt`. Otherwise the admin UI fetches the Google rating live by `place_id`. If `rating ≥ rating_gate.min_rating (4.0)` and `reviews ≥ rating_gate.min_reviews (50)` → `passed`; else approval needs a `rating_gate_reason` → `overridden`. The rating itself is never stored. |
 | `approve_match(candidate, spot)` | Upsert mention only | Approving the same candidate twice does nothing |
 | `override(spot, field, value, reason)` | Set the `*_override` column | Reason required |
-| `pin(spot_or_candidate, lat, lng, method)` | Set location | `method` is phone GPS or coordinates copied from openstreetmap.org. Never a click on Google tiles (D7). |
+| `pin(spot_or_candidate, lat, lng, method)` | Set location | `method` is phone GPS, a pin dropped on the OSM-based pin map, or coordinates copied from openstreetmap.org. Never a click on Google tiles or coordinates copied from Google Maps (D7). |
 | `reconfirm(spot)` | Set `last_reconfirmed_at = now()` | — |
 | `close(spot, status, reason)` | `status = closed/moved`, `closed_at` | Never deleted |
 | `reject(candidate, reason)` | Candidate → `rejected` | Reason required, e.g. `not_must_try`, `duplicate`, `spam`, `out_of_region` |
-| `flag_ref_change(spot, ref change)` | **No change to `spots`**; writes `spot_events(action='ref_flag')` and adds the spot to your re-check queue | System job. A linked phone-book place that was **dropped or marked closed** flags the spot. It never auto-closes. A re-run for the same release adds no second flag. |
+| `flag_ref_change(spot, ref change)` | **No change to `spots`**; writes `spot_events(action='ref_flag')` and adds the spot to your re-check queue | System job. A linked phone-book place that was **dropped or marked closed** flags the spot. It never auto-closes. A re-run for the same snapshot adds no second flag. |
 | `merge(loser, winner)` | Set `loser.merged_into_spot_id`, re-point mentions (on a primary-key clash, keep the newer evidence) | Shows both records side by side first; mention count after the merge = distinct source items |
 
 ## 7. Other rules
@@ -256,14 +255,14 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 | Rule | How |
 |---|---|
 | **Friend submissions** | Anonymous users can call only `submit_suggestion()`. It validates the fields, limits submissions per IP hash (`friend_form.max_per_hour = 5`), checks a hidden honeypot field, creates the `external_id` UUID, and writes to raw. It returns nothing internal. The IP limit is **best effort**: inside an RPC the IP comes from forwarded headers, and spec 02b checks which header Supabase trusts. Cloudflare Turnstile is the fallback. |
-| **Row Level Security (RLS)** | Anonymous users: EXECUTE on `get_nearby_spots`, `submit_suggestion` and `search_places`; SELECT on `public_spots`. Everything else is denied. Admins use the RPCs. |
+| **Row Level Security (RLS)** | Anonymous users: EXECUTE on `get_nearby_spots` and `submit_suggestion`; SELECT on `public_spots`. Everything else is denied. Admins use the RPCs. |
 | **Geocoding precision** | `geocode_precision ∈ {poi, street, locality, none}`. Spatial matching only at `poi`. Otherwise match by name + area, shown as a suggestion only. |
 | **Freshness** | Hidden from the map when `now() − last_evidence_at > freshness.hide_after_days[format]` (defaults: trucks and street carts 60, others 365). Closed spots are hidden right away. Never deleted. |
 | **Time** | All timestamps are `timestamptz`, stored in UTC and shown in Asia/Kolkata. Meal slots: `breakfast, lunch, snacks, dinner, late_night`. Used as a filter only; v1 doesn't promise "open now". |
 | **Regions** | `checks.regions`: a list of polygons (Karnataka, plus Tamil Nadu and Kerala ride areas such as Ooty and Wayanad), each with a list of known area names. **With a point:** test the point against the polygons. **Without a point, or at locality precision:** the area text must match a known area name. **No match:** the candidate goes to the queue flagged `region_unverified`; it is not auto-rejected. |
-| **Licence and attribution** | Phone book: Overture (CDLA-Permissive-2.0 / Apache-2.0 / CC0 per source). OSM reaches us only per spot, through Nominatim lookups and pasted OSM coordinates: **only per-spot name and lat/lon from OSM are public**, OSM IDs and tags never are, and no OSM extract is stored or redistributed. This is **our reading** of the [OSMF Geocoding Guideline](https://osmfoundation.org/wiki/Licence/Community_Guidelines/Geocoding_-_Guideline), not legal advice. The map credits "© OpenStreetMap contributors" and Overture Maps. (D41) |
-| **Place picker (`search_places`)** | Anonymous RPC over current Overture `ref_places`: query ≥ `picker.min_chars` (3) characters, near a point or area, returns ≤ `picker.max_results` (5) rows of Overture ID, name, area and point for a mini-map (open licence). Rate-limited **separately** from the form: `picker.max_per_minute` (default 30) per IP hash, with a 300 ms client debounce; the RPC writes its own minute bucket in `submission_limits`. The friend's pick sets `location_method='friend_pick'` and the natural key; `submit_suggestion` re-checks that the ID exists in current `ref_places`. "Not listed" → drop a pin or use current location (D46). |
-| **Reference loads (WAP for the phone book)** | Download the release's regional rows to a local Parquet artifact (hashed, kept as a GitHub Actions artifact, not in Supabase) → load into a staging table → **gate**: row count within `ref.max_delta_pct` (default 10%) of the last published load, and dropped IDs ≤ `ref.max_drop_pct` (default 5%) → swap into `ref_places` in one transaction. A failed gate changes 0 rows, writes `ref_loads.status='rejected'` and `check_results`, and fails the run loudly. **First load:** no previous load exists, so the delta check is skipped and that is logged. **Legitimate big upstream change:** `musttry ref publish <release> --force --reason "…"` publishes a gated-out release and records the reason in `ref_loads` and `check_results`. |
+| **Licence and attribution** | The phone book is an OSM extract (ODbL), kept **private**: it is used internally to propose pins and is never published or queryable by the public. **Public spot names and coordinates are offered openly under ODbL** (D56): a "Spot locations" download (name, lat, lon from `public_spots`) with the ODbL notice. Our own data (labels, dishes, value scores, mentions) is a separate work and stays ours. OSM IDs and tags are never public. The map credits "© OpenStreetMap contributors". This is **our reading** of the [ODbL](https://opendatacommons.org/licenses/odbl/1-0/) and the [OSMF community guidelines](https://osmfoundation.org/wiki/Licence/Community_Guidelines), **not legal advice**. |
+| **Friend's location hint** | Optional. "Use my current location" (browser geolocation, when standing at the place) or a pin dropped on an OSM-tile mini-map (Leaflet; dependency approved in spec 02b). Stored as `hint_lat/hint_lon/hint_method`, never published as-is: the admin chooses the final pin (D55). The form asks friends **not** to copy coordinates from Google Maps (D7). |
+| **Reference loads (WAP for the phone book)** | Monthly: one Overpass query per configured region bbox (food `amenity`/`shop` tags, `out center`), saved as a hashed JSON artifact (GitHub Actions artifact, not in Supabase) → load into a staging table → **gate**: row count within `ref.max_delta_pct` (default 10%) of the last published load, and dropped IDs ≤ `ref.max_drop_pct` (default 5%) → swap into `ref_places` in one transaction. A failed gate changes 0 rows, writes `ref_loads.status='rejected'` and `check_results`, and fails the run loudly. **First load:** no previous load exists, so the delta check is skipped and that is logged. **Legitimate big upstream change:** `musttry ref publish <snapshot> --force --reason "…"` publishes a gated-out snapshot and records the reason in `ref_loads` and `check_results`. |
 | **Areas** | `areas` config: per area name (Brookefield, HSR Layout, …) a polygon, or a centroid + `radius_m`. `ref_places.area` = the area containing the point, set at load time (NULL if none). Text candidates are matched inside their area. |
 | **Re-running** | Every job is safe to re-run (§5 keys). Tests run each job twice. |
 | **Memory** | Sources are read page by page; no full dump is held in memory. |
@@ -285,10 +284,11 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 | Layer | Choice | Notes |
 |---|---|---|
 | DB | Supabase (Postgres + PostGIS + pg_trgm + Auth) | Free plan |
-| Pipeline | Python 3.12, uv, pytest, ruff, psycopg, duckdb (+ its httpfs extension) | Runs as a GitHub Actions scheduled job. duckdb is approved for spikes; **production use needs approval** with spec 10. |
+| Pipeline | Python 3.12, uv, pytest, ruff, psycopg, httpx | Runs as a GitHub Actions scheduled job. duckdb stays spike-only (not needed for the OSM phone book). |
 | LLM extraction | Gemini API, structured JSON output | Separate GCP project with no billing; model set in config (spike S1) |
-| Locating | Friend's pick, or a unique confident phone-book match, then Nominatim (OSM-based; ≤ 1 req/s, cached), then GPS or OSM pin | No Google geocoding (D7) |
-| Reference ingest | DuckDB reading Overture GeoParquet straight from S3 (only the region's rows) | Monthly GitHub Actions job. 37 s and 227 MB peak for Bengaluru, measured **on a laptop**, not on a runner (S10c) |
+| Locating | Proposal: unique phone-book (OSM) match, then Nominatim (≤ 1 req/s, cached). Friend's GPS/pin as a hint. **Admin chooses the final pin** (D55) | No Google geocoding or Google-copied coordinates (D7) |
+| Reference ingest | Overpass API, one query per region bbox, monthly | Bengaluru food places: ~7k elements, ~1.9 MB JSON (S10). Overpass fair use: a few queries a month is far below it |
+| Pin map | Leaflet + OSM tiles, for the friend form and `/admin` pin drops | Light use is allowed by the OSM tile policy, with attribution; dependency approved in spec 02b |
 | Map display | Google Maps JS (`@vis.gl/react-google-maps`) | Key locked to the site; hard daily quota |
 | Rating soft gate | Maps JS Places library, fetching the rating by `place_id` in `/admin` only | Only `place_id` is stored (cacheable under Google policy); live call per approval |
 | Web | React + TypeScript + Vite + Tailwind | One app (D15) |
@@ -307,9 +307,10 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 | Google Maps | Dynamic Maps is an Essentials SKU: 10k free/month (70k for India-billed accounts) | ⚠️ [pricing (localized)](https://developers.google.com/maps/billing-and-pricing/pricing?hl=hi) | S7: check in the console, then set the quota |
 | Google Geocoding | Only `place_id` is clearly cacheable; lat/lng caching is limited to 30 days for several Google APIs | ✅ [service terms](https://cloud.google.com/maps-platform/terms/maps-service-terms?authuser=4), [archived 2025](https://cloud.google.com/archive/maps-platform/terms/maps-service-terms-20250501) | Supports D7 |
 | Nominatim | ≤ 1 req/s, custom User-Agent; periodic bulk use discouraged | ✅ [policy](https://operations.osmfoundation.org/policies/nominatim/) | Geocode new candidates only (tens per week); cache every result |
-| Nominatim precision | Small Indian eateries often resolve only to the locality | ⚠️ Expected, not measured | Now a fallback after the phone book; S3 still measures it |
-| Overture Maps Places | Monthly releases on public S3; CDLA-Permissive-2.0 (+ Apache-2.0, CC0); IDs stable across **one** release pair (Oct→Nov 2026) | ✅ Measured in S10c/S10d ([report](spikes/00-report.md), [places guide](https://docs.overturemaps.org/guides/places/)) | Primary phone book |
-| OSM licence | Geocoding results are insubstantial extracts with no share-alike, if only names and lat/lon are kept and the collection isn't systematic; attribution required | ⚠️ Our reading, not legal advice: [OSMF Geocoding Guideline](https://osmfoundation.org/wiki/Licence/Community_Guidelines/Geocoding_-_Guideline) (endorsed 2017); OSM ID storage unclear | D41 rules |
+| Nominatim precision | Found a POI for 16/25 owner-listed places when searched by name inside the area box; right in 7/8 checked differences | ✅ S3 ([report](spikes/00-report.md)) | Fallback after the phone book; the admin confirms the pin |
+| Overture Maps Places | Missing branches the owner knows (Asha Tiffins and Rameshwaram Cafe in Brookefield; Smash Guys and Alienkind entirely); right in 2/8 checked differences | ✅ S3 ([report](spikes/00-report.md)) | **Not used in v1** (D54); scale-path option |
+| OSM Overpass API | Public instances with fair-use limits; data © OSM contributors, ODbL | ✅ used in S10 ([Overpass](https://wiki.openstreetmap.org/wiki/Overpass_API)); exact limits ⚠️ not recorded | Monthly phone-book snapshot |
+| OSM licence | Attribution required. A public database that takes a substantial part of OSM (guideline: roughly 100+ features) must be offered under ODbL | ⚠️ Our reading, not legal advice: [ODbL](https://opendatacommons.org/licenses/odbl/1-0/), [OSMF guidelines](https://osmfoundation.org/wiki/Licence/Community_Guidelines) | Spot locations offered under ODbL from day one (D56) |
 | Instagram, Zomato, Swiggy, Ownly | No usable automated access (Swiggy: application-only programme) | ✅ S10b | Manual capture only (bookmarklet / paste) |
 | Reddit Data API | Self-service closed; new apps need pre-approval; new requests reportedly stopped 2026-10-31; 48 h deletion sync | ❌ S4: [report](spikes/00-report.md) (secondary sources; official pages block fetching) | Automated Reddit ingestion not viable; see D36 |
 | YouTube | Data API forbids "new or derived data" (III.E.4.h) and combining different content owners (III.E.2.a); 30-day storage limit | ❌ for automation: [policies](https://developers.google.com/youtube/terms/developer-policies) (S9) | Manual capture only (D20, D42) |
@@ -326,8 +327,8 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 | Supabase 500 MB | Raw payloads past ~5k threads *(estimate ~50 KB/thread, not measured)* | Raw data to GCS (Parquet); BigQuery for analytics; Postgres only for serving |
 | Map loads above the free cap | Public launch | MapLibre + hosted OSM tiles |
 | `spot_scores` view too slow | ~10k spots or more *(estimate)* | Materialized view with `REFRESH MATERIALIZED VIEW CONCURRENTLY` after each run |
-| Phone-book misses (places only OSM has, e.g. Smash Guys) | Phone-book miss rate > `ref.max_miss_rate` (default 30%) over a month | Add an OSM weekly ingest (Overpass, then Geofabrik + osmium), with the D41 licence rules |
-| Overture bbox read from S3 | Many regions | One partitioned local Parquet per release; DuckDB filters it locally |
+| Phone-book misses (places nobody mapped in OSM) | Phone-book miss rate > `ref.max_miss_rate` (default 30%) over a month | Add Overture as a second source (it has some places OSM lacks; 32% overlap in S10c), or contribute missing places back to OSM |
+| Overpass per-region queries | Many regions, or Overpass refusing large queries | Geofabrik regional extract + osmium/DuckDB, filtered locally |
 | Near-me query | Millions of spots | GiST index is still fine; partition by region if needed |
 
 ## 12. Risks
@@ -342,8 +343,9 @@ Every write path is an admin-only SECURITY DEFINER function (it runs with the fu
 | Scheduler silently disabled → stale data and paused DB | Outside watchdog (D30) + "data refreshed N days ago" in the UI |
 | Too little data for a value score | NULL, shown as "value unknown" |
 | Supabase Free has no backups; raw data exists only there | Weekly encrypted `db dump` kept off-site (D52) |
-| Phone book noise (fake or misplaced places) | A phone-book point is used only for a **unique** match with confidence ≥ `ref.min_confidence`; you see the pin before approving; match rate is logged per run (D43) |
-| Phone book gaps (e.g. Smash Guys is in OSM, not Overture) | Friend drops a pin; Nominatim (OSM-based) fallback; OSM ingest in the scale path (D44) |
-| A truncated or failed release looks like mass closures | Load gate (§7): bad loads change 0 rows |
+| Phone book noise (misplaced or wrong-branch places) | A phone-book point is only a **proposal**; you choose the pin before approving (D55); match rate is logged per run (D43) |
+| Phone book gaps (places nobody mapped) | Friend's GPS/pin hint; admin pin; Overture as a second source in the scale path |
+| OSM IDs change (node redrawn as a way) | Looks like drop + new; only flags a re-check, never auto-closes; the load gate's drop limit stops mass changes. Churn to be measured after two monthly snapshots |
+| ODbL obligations misunderstood | Spot locations offered openly under ODbL; phone book private; OSM attribution on the map (D56); our reading, not legal advice |
+| A truncated or failed snapshot looks like mass closures | Load gate (§7): bad loads change 0 rows |
 | Loyal customers offended by labels | Only worth-trying places are listed; no negative words in the UI; "Hype" means worth trying for the experience (D39, D45) |
-| Anyone can list the phone book through `search_places` | It's openly licensed Overture data anyway; ≥ 3 chars, ≤ 5 results, near a point, rate-limited |
