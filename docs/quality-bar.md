@@ -37,7 +37,7 @@ A spec is **done** only when every box in its section *and* the global section i
 
 ## 02a: CLI ingest (M1)
 - [ ] `ingest manual` writes raw → candidates only; never `spots`
-- [ ] Geocoder: ≤ 1 req/s (tested with a fake clock), custom User-Agent, every result cached; records `nominatim_precision`; a miss gives `location = NULL`, not an error
+- [ ] Geocoder: ≤ 1 req/s (tested with a fake clock), custom User-Agent, every result cached; records `nominatim_precision`; a miss gives `nominatim_lat/lon = NULL`, not an error
 - [ ] Ingesting the same file twice creates no new raw docs or candidates
 - [ ] Ingesting an edited entry creates a new snapshot and supersedes the old undecided candidate
 
@@ -60,8 +60,8 @@ A spec is **done** only when every box in its section *and* the global section i
 ## 10: Phone book (reference layer)
 - [ ] Loading the same OSM snapshot twice changes nothing (row counts + business checksum); `ref_loads` records both attempts
 - [ ] **Load gate:** a truncated fixture (e.g. 50% of rows) fails the gate, changes **0** rows in `ref_places`, writes `ref_loads.status='rejected'` and `check_results`, and exits non-zero
-- [ ] A snapshot older than the latest published one is refused
-- [ ] History: a two-snapshot fixture gives the right new / changed (name, move > `ref.move_threshold_m`, status, category) / dropped rows with `valid_from_snapshot/valid_to_snapshot`; a node redrawn as a way shows as drop + new and flags, never closes
+- [ ] A region whose `osm_base` is older than its latest published one is refused
+- [ ] History: a two-snapshot fixture gives the right new / changed (name, move > `ref.move_threshold_m`, status, category) / dropped rows with `valid_from_load/valid_to_load`; a node redrawn as a way shows as drop + new and flags, never closes
 - [ ] **Watch:** in a two-snapshot fixture where a linked place is dropped and another becomes `disused:amenity=restaurant`, exactly 2 `ref_flag` events are written; a re-run writes 0 more; `spots` is unchanged
 - [ ] A node redrawn as a way (same name, < `ref.move_threshold_m`) yields a re-link **proposal**; `relink_ref` changes the link and logs it (test)
 - [ ] Snapshot read is bounded: one Overpass query per region, peak RSS ≤ `ref.max_rss_mb` (default 512), measured **on a GitHub Actions runner**; Overpass errors, HTTP 200 with a `remark`, a missing `osm_base`, or a missing region each fail the run loudly with 0 rows changed (fixtures); overlapping bboxes give no duplicate rows; the gate runs per region (a fixture where one small region comes back empty fails); the artifact is encrypted and only its hash is stored
@@ -69,7 +69,7 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] **"Public" defined:** the columns of `public_spots`, the outputs of `get_nearby_spots`, and the spot-locations export. A catalog test checks none is an OSM ID, OSM tag or ref key
 - [ ] **ODbL export (D56):** the browser-built CSV has exactly name, lat, lon for the spots in `public_spots`, plus the ODbL notice and OSM attribution (unit test in `web/src/data/`)
 - [ ] Matching only **proposes**: no candidate gets a final location without an admin choice (test)
-- [ ] First load publishes without a delta check (logged); `ref publish --force --reason` publishes a gated-out snapshot and records the reason
+- [ ] First load publishes without a delta check (logged); `ref publish <load_id> --force --reason` publishes a gated-out load and records the reason
 - [ ] Match rate and miss rate logged per run in `check_results`
 
 ## 02b: Friend form
