@@ -18,8 +18,8 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] Every ⚠️ row in design §10 is either ✅ with a source link, or turned into a stated risk
 - [x] Gemini: provisional model chosen; key's project has **no billing** and runs on the free tier (S1). RPM/RPD not recorded (D51)
 - [x] Extraction measured on 5 threads (hand-labelled). Report counts (TP/FP/FN) per field plus a 95% Wilson interval. Targets labelled provisional. (S2, D53)
-- [ ] Nominatim POI hit rate measured on ≥ 30 known Bengaluru spots
-- [ ] Dedupe: ≥ 50 labelled pairs (from OSM eateries + S2 output), scored with **`pg_trgm similarity()`** in local PostGIS. Thresholds chosen with counts + interval reported.
+- [x] Locate rate measured on 25 owner-listed spots (target was 30; the owner listed 25) (S3)
+- [x] ~~Dedupe: ≥ 50 labelled pairs~~ Dropped (D57): the admin confirms every pin and merge; defaults set from S3, match rate logged per run
 - [ ] Places `rating` SKU and free cap confirmed in the console (S8)
 - [x] D13, D18, D30 moved to Agreed or changed (D52 added)
 
@@ -27,8 +27,8 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] Migrations apply from scratch in CI; re-applying them is harmless
 - [ ] Constraints tested: `reject_reason` NOT NULL when rejected; `spots.location` NOT NULL; format and reason foreign keys to lookup tables
 - [ ] **Raw append-only enforced:** UPDATE and DELETE on `raw_documents` fail for every role except through `redact_raw()`, which writes a log row (tested)
-- [ ] RLS tested as `anon`: SELECT on any table except `public_spots` is denied; INSERT is denied everywhere; only `get_nearby_spots` and `submit_suggestion` can be executed
-- [ ] **Redaction reaches every copy:** after `redact_raw()`, the original text appears in no table (search test across raw, extractions, candidates and mentions)
+- [ ] RLS tested as `anon`: SELECT on any table except `public_spots` is denied; INSERT is denied everywhere; only `get_nearby_spots` and `submit_suggestion` can be executed (the ODbL CSV is built in the browser from `public_spots`, so it adds nothing here)
+- [ ] **Redaction reaches every copy:** after `redact_raw()`, the original text and any friend-sent location appear in no table (search test across raw, extractions, candidates incl. `hint_*`, and mentions)
 - [ ] Every `*_override` column has a derived partner with the same name stem and type (catalog test)
 - [ ] `public_spots` excludes closed, merged and stale spots (fixture with one of each)
 - [ ] `get_nearby_spots` returns correct order and distances on a 10-row fixture (Asha Tiffins and Bob's Bar included)
@@ -37,7 +37,7 @@ A spec is **done** only when every box in its section *and* the global section i
 
 ## 02a: CLI ingest (M1)
 - [ ] `ingest manual` writes raw → candidates only; never `spots`
-- [ ] Geocoder: ≤ 1 req/s (tested with a fake clock), custom User-Agent, every result cached; records `geocode_precision`; a miss gives `location = NULL`, not an error
+- [ ] Geocoder: ≤ 1 req/s (tested with a fake clock), custom User-Agent, every result cached; records `nominatim_precision`; a miss gives `location = NULL`, not an error
 - [ ] Ingesting the same file twice creates no new raw docs or candidates
 - [ ] Ingesting an edited entry creates a new snapshot and supersedes the old undecided candidate
 
@@ -51,7 +51,7 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] The pipeline never changes a human-decided candidate (`approved`, `merged`, admin-`rejected`) (tested)
 - [ ] Every run writes `pipeline_runs` plus one `check_results` row per check, failed runs included
 - [ ] Approve is atomic (`spots` + `spot_mentions` + `spot_events`, or nothing); approving twice changes nothing (tested)
-- [ ] `approve_new` requires an explicit location choice (phone-book or Nominatim proposal at POI precision, friend hint, or admin pin), stores it as `location_method` and logs it; locality-level points are refused (D55) / `osm_manual` (tested, including a 2-match fixture → suggestion only)
+- [ ] `approve_new` requires an explicit location choice (phone-book or Nominatim proposal at POI precision, friend hint, or admin pin), stores it as `location_method` and logs it; locality-level points are refused (D55). A 2-match fixture gives two proposals and no automatic choice (tested)
 - [ ] `reject` requires a reason; `not_must_try` exists in `reject_reasons`
 - [ ] Rating soft gate: a non-exempt format below `min_rating`/`min_reviews` can't be approved without `rating_gate_reason`; exempt formats skip it (tested with a fake rating provider)
 - [ ] No column anywhere stores a Google rating or review count (schema catalog test)
@@ -62,11 +62,12 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] **Load gate:** a truncated fixture (e.g. 50% of rows) fails the gate, changes **0** rows in `ref_places`, writes `ref_loads.status='rejected'` and `check_results`, and exits non-zero
 - [ ] A snapshot older than the latest published one is refused
 - [ ] History: a two-snapshot fixture gives the right new / changed (name, move > `ref.move_threshold_m`, status, category) / dropped rows with `valid_from_snapshot/valid_to_snapshot`; a node redrawn as a way shows as drop + new and flags, never closes
-- [ ] **Watch:** in a two-snapshot fixture where a linked place is dropped and another is marked closed, exactly 2 `ref_flag` events are written; a re-run writes 0 more; `spots` is unchanged
-- [ ] Snapshot read is bounded: one Overpass query per region, peak RSS ≤ `ref.max_rss_mb` (default 512), measured **on a GitHub Actions runner**; Overpass errors/timeouts fail the run loudly with 0 rows changed
+- [ ] **Watch:** in a two-snapshot fixture where a linked place is dropped and another becomes `disused:amenity=restaurant`, exactly 2 `ref_flag` events are written; a re-run writes 0 more; `spots` is unchanged
+- [ ] A node redrawn as a way (same name, < `ref.move_threshold_m`) yields a re-link **proposal**; `relink_ref` changes the link and logs it (test)
+- [ ] Snapshot read is bounded: one Overpass query per region, peak RSS ≤ `ref.max_rss_mb` (default 512), measured **on a GitHub Actions runner**; Overpass errors, HTTP 200 with a `remark`, a missing `osm_base`, or a missing region each fail the run loudly with 0 rows changed (fixtures); overlapping bboxes give no duplicate rows; the gate runs per region (a fixture where one small region comes back empty fails); the artifact is encrypted and only its hash is stored
 - [ ] `anon` can't SELECT `ref_places` or `ref_loads` and can EXECUTE no function that reads them (RLS + catalog test)
 - [ ] **"Public" defined:** the columns of `public_spots`, the outputs of `get_nearby_spots`, and the spot-locations export. A catalog test checks none is an OSM ID, OSM tag or ref key
-- [ ] **ODbL export (D56):** the spot-locations download has exactly name, lat, lon for active public spots plus the ODbL notice and OSM attribution (test)
+- [ ] **ODbL export (D56):** the browser-built CSV has exactly name, lat, lon for the spots in `public_spots`, plus the ODbL notice and OSM attribution (unit test in `web/src/data/`)
 - [ ] Matching only **proposes**: no candidate gets a final location without an admin choice (test)
 - [ ] First load publishes without a delta check (logged); `ref publish --force --reason` publishes a gated-out snapshot and records the reason
 - [ ] Match rate and miss rate logged per run in `check_results`
@@ -74,7 +75,7 @@ A spec is **done** only when every box in its section *and* the global section i
 ## 02b: Friend form
 - [ ] Only path in is `submit_suggestion()`; the request is validated server-side (lengths, required fields, region)
 - [ ] The 6th submission within an hour from one IP is refused *(config)*. The trusted IP header is documented, and the limit is labelled best effort. A filled honeypot → stored as rejected with reason `spam`
-- [ ] Location is optional. If given, it comes only from browser geolocation or a pin on the OSM-tile map, is stored as `hint_*` with its method, and is never published without an admin choice (test). The form tells friends not to copy coordinates from Google Maps
+- [ ] Location is optional. If given, it comes only from browser geolocation or a pin on the OSM-tile map, is stored as `hint_*` with its method, and is never published without an admin choice (test). The mini-map shows "© OpenStreetMap contributors" (test). The form tells friends not to copy coordinates from Google Maps
 - [ ] No plain IPs or emails stored anywhere (schema check + test)
 - [ ] Text with `<script>` is shown escaped in the admin UI (test)
 
@@ -103,7 +104,7 @@ A spec is **done** only when every box in its section *and* the global section i
 - [ ] Only allowlisted emails can open `/admin` (tested with a non-admin account)
 - [ ] Every action goes through the spec 01 RPCs; each writes `spot_events` (test)
 - [ ] Merge view shows both records side by side; after a merge, mention count = distinct source items (test)
-- [ ] Pin accepts phone GPS or pasted OSM coordinates only
+- [ ] Pin accepts only phone GPS, a pin on the OSM-tile map, or pasted openstreetmap.org coordinates; stored as `admin_gps` / `admin_pin` / `osm_coords`. The pin map shows "© OpenStreetMap contributors" (test)
 
 ## 07: Freshness and watchdog
 - [ ] Spots past `freshness.hide_after_days[format]` are hidden, still in the DB, and come back after `reconfirm`
