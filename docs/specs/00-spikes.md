@@ -9,7 +9,7 @@
 | S4 | Reddit Data API terms today, including any deletion-sync duty and the reported 2026-10-31 change | Official Data API terms and wiki | Allowed / not allowed; obligations listed |
 | S1 | Gemini model, real free limits, billing isolation | AI Studio rate-limit page; create the key in a separate GCP project with no billing; check which tier it reports; read the free-tier data-use terms | Model in config; RPM/RPD; D13 decided |
 | S2 | ✅ Can an LLM pull spots out of threads accurately? | 5 texts the owner pastes in (Reddit threads read in a browser, blog posts, a vlog transcript), hand-labelled; run the extractor | TP/FP/FN per field + 95% Wilson interval; prompt v1; provisional target |
-| S3 | Locate rate | ≥ 30 known Bengaluru spots: phone book (unique, confident match) first, then Nominatim | Share located at each step; POI / street / locality hit rates |
+| S3 | ✅ Locate rate | ≥ 30 known Bengaluru spots: phone book (unique, confident match) first, then Nominatim | Share located at each step; POI / street / locality hit rates |
 | S3b | Matching thresholds | ≥ 50 labelled candidate→phone-book pairs and spot↔spot pairs, scored with `pg_trgm similarity()` + `ST_Distance` in local PostGIS | Similarity, radius and `ref.min_confidence` with counts + interval |
 | S5 | ~~YouTube options~~ | Settled by D20/D36: paste-in only | — |
 | S6 | ✅ GitHub cron and Supabase keep-alive | GitHub docs: 60-day rule scope, warning email, public-repo minutes. Supabase docs: what counts as activity. Compare free dead-man-switch monitors. | D18, D30 decided |

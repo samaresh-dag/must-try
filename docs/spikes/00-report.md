@@ -262,3 +262,33 @@ D18 (keep-alive as the daily job's last step), D30 (Healthchecks.io) and the new
 - `postgis/postgis:17-3.5` (Postgres 17.5, PostGIS 3.5) on port 56543, because 54329 was taken by another local Postgres.
 - `spikes/s3_load.py`: DuckDB → batched `COPY` of the Overture Bengaluru extract. **209,191 places (18,581 food) in 8 s, 128 MB peak RSS.** GiST index on location, GIN trigram index on name.
 
+## S3: Locate rate on owner-listed places (2026-12-11)
+
+**Set-up:** 25 places the owner knows, typed the way a friend would ("jayangar", "aecs layotu", "near jayanagar metro station"). Script: `spikes/s3_locate.py`.
+- Step 0: area text → point (Nominatim).
+- Step 1: phone book (Overture, local PostGIS) within 5 km, `pg_trgm` name score ≥ 0.5; a tie is broken only by a ≥ 3× distance gap.
+- Step 2: Nominatim (OSM) by name inside a ~5 km box around the area; the nearest POI wins.
+- Owner checked each pin on a map.
+
+| Measure | Result |
+|---|---|
+| Area text understood | 19/25 (typos and "near … metro station" failed) |
+| Overture: unique match | 10/25; 5/25 with confidence ≥ 0.77 |
+| OSM (Nominatim): POI found | 16/25 |
+| Either source | 17/25; the two agree (≤ 150 m) on 5 |
+| **Owner check, 8 places where the two differed or only one answered** | **OSM right 7/8; Overture right 2/8** |
+| Found by neither | 8/25: 5 because the area text failed, 3 not mapped near the stated area (Nandi Upachar, Truffles Jakkur, Alienkind AECS) |
+
+**Why Overture lost**
+- **Missing branches:** no Asha Tiffins or Rameshwaram Cafe in Brookefield, no Meghana in Koramangala. Smash Guys and Alienkind are absent entirely; OSM has 3 and 2 branches.
+- **Wrong match:** "Rameshwaram cafe" matched "Sri Someshwaram Cafe" (word similarity 0.81).
+- **Confidence floor:** correct matches had confidence 0.70–0.76 and were rejected at 0.77.
+- **Correction to S10e:** its "19/20 found" checked names city-wide, not the right branch. It overstated Overture's usefulness.
+
+**What it means**
+1. OSM is the better phone book for this use (owner decision, D54).
+2. Typed areas are fragile. The admin picks the final coordinates; a friend may add coordinates (D55).
+3. Name matching needs name **and** distance, and must reject near-miss names. Thresholds are set in S3b on OSM data.
+
+Unverified: the owner spot-checked the differing rows; the 5 "agree" rows were accepted as shown.
+
