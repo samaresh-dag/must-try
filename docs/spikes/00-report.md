@@ -292,3 +292,17 @@ D18 (keep-alive as the daily job's last step), D30 (Healthchecks.io) and the new
 
 Unverified: the owner spot-checked the differing rows; the 5 "agree" rows were accepted as shown.
 
+## S7 / S8: Google Maps and Places caps (2026-12-17)
+Sources: Google's [pricing](https://developers.google.com/maps/billing-and-pricing/pricing), [India pricing](https://developers.google.com/maps/billing-and-pricing/pricing-india), [manage costs](https://developers.google.com/maps/billing-and-pricing/manage-costs), [Places data fields](https://developers.google.com/maps/documentation/places/web-service/data-fields), [Places usage](https://developers.google.com/maps/documentation/places/web-service/usage-and-billing).
+
+| Item | Finding |
+|---|---|
+| Dynamic Maps (map loads) | Essentials; 10,000 free/month; 70,000 for India-eligible accounts (eligibility rule not stated) |
+| Places `rating` | Place Details **Enterprise**; billed "at the highest SKU applicable to your request"; 1,000 free/month (7,000 India) |
+| `userRatingCount` | Enterprise per a summary of the data-fields page; not read verbatim ⚠️ |
+| Hard cap | "To put a hard cap on usage of an API, lower its per-day quota… requests to that API fail for the rest of the day" |
+| Budgets | "does *not* automatically cap… usage or spending": alerts only |
+| Billing | Required for normal use, even within the free caps |
+
+**Quotas to set (sized on the global caps, so safe whether or not India pricing applies):** Maps JavaScript API 300 map loads/day (~9,000/month); Places 30 requests/day (~900/month). The console setup is done in spec 05 (M2), when the key is first needed.
+

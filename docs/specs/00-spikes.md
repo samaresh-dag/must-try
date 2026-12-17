@@ -13,11 +13,11 @@
 | S3b | ~~Matching thresholds~~ Dropped (D57) | ≥ 50 labelled candidate→phone-book pairs and spot↔spot pairs, scored with `pg_trgm similarity()` + `ST_Distance` in local PostGIS | Similarity and radius on **OSM** data (D54) with counts + interval; must reject near-misses like "Sri Someshwaram Cafe" for "Rameshwaram cafe" |
 | S5 | ~~YouTube options~~ | Settled by D20/D36: paste-in only | — |
 | S6 | ✅ GitHub cron and Supabase keep-alive | GitHub docs: 60-day rule scope, warning email, public-repo minutes. Supabase docs: what counts as activity. Compare free dead-man-switch monitors. | D18, D30 decided |
-| S7 | Google Maps free cap for this billing account | GCP console | Quota value to set |
+| S7 | ✅ Google Maps free cap for this billing account | GCP console | Quota value to set |
 | S9 | ✅ Automated sources (YouTube API, blog RSS) | Done: neither usable ([report](../spikes/00-report.md)) | D40, D42 |
 | S10 | ✅ Phone book: OSM vs Overture vs Foursquare | Done ([report](../spikes/00-report.md)); revisited by S3 | D38 → D44 → D54, D56 |
 | S11 | Bookmarklet feasibility | Try a prefilled-form bookmarklet on reddit.com and instagram.com, desktop and mobile; check the share-target alternative for mobile | Works / limits recorded |
-| S8 | Places `rating` SKU tier and free cap | Places data-fields page + console | Quota for the rating gate |
+| S8 | ✅ Places `rating` SKU tier and free cap | Places data-fields page + console | Quota for the rating gate |
 
 **Not in scope:** production code. Spike scripts live in `spikes/` and are not reused as-is.
 

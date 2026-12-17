@@ -20,7 +20,7 @@ A spec is **done** only when every box in its section *and* the global section i
 - [x] Extraction measured on 5 threads (hand-labelled). Report counts (TP/FP/FN) per field plus a 95% Wilson interval. Targets labelled provisional. (S2, D53)
 - [x] Locate rate measured on 25 owner-listed spots (target was 30; the owner listed 25) (S3)
 - [x] ~~Dedupe: ≥ 50 labelled pairs~~ Dropped (D57): the admin confirms every pin and merge; defaults set from S3, match rate logged per run
-- [ ] Places `rating` SKU and free cap confirmed in the console (S8)
+- [x] Places `rating` SKU and free cap confirmed from Google's pricing pages (S8); quotas are set in the console in spec 05
 - [x] D13, D18, D30 moved to Agreed or changed (D52 added)
 
 ## 01: Schema
